@@ -1,0 +1,251 @@
+﻿# Configuración del entorno local
+
+Esta guía describe cómo preparar un entorno de desarrollo independiente para MercadoCampus.
+
+## 1. Requisitos
+
+| Herramienta | Versión o requisito |
+|---|---|
+| Node.js | 24.24.0 |
+| npm | 11.21.3 |
+| Supabase CLI | 3.7.0, incluida como dependencia del proyecto |
+| Git | Instalado y operativo |
+| Docker | Motor de contenedores operativo |
+| PowerShell | Para los scripts de activación en Windows |
+
+En Windows se recomienda Docker Desktop con backend WSL 2.
+
+No es necesario instalar PostgreSQL, Supabase CLI, Next.js, Vitest o Playwright globalmente.
+
+## 2. Obtener el repositorio
+
+```powershell
+git clone https://github.com/ElRobaCuentas/MercadoCampus.git
+cd MercadoCampus
+```
+
+Cada desarrollador puede elegir la ubicación de su repositorio y herramientas.
+
+## 3. Configurar Node.js y npm
+
+Instalar las versiones indicadas en los requisitos.
+
+Comprobar:
+
+```powershell
+node --version
+npm.cmd --version
+```
+
+Las versiones deben coincidir con `engines.node` y `engines.npm` del [`package.json` raíz](../../package.json), que también declara la versión de npm en `packageManager`.
+
+[`.node-version`](../../.node-version) debe coincidir con `engines.node`: el [workflow de CI](../../.github/workflows/ci.yml) lee ese archivo para configurar Node.js en ambos jobs e instala explícitamente la versión de npm declarada en `package.json`.
+
+Si se utilizan distintas versiones de Node.js para otros proyectos, puede emplearse el script de activación incluido en el repositorio.
+
+## 4. Configurar la activación en Windows
+
+Copiar la plantilla de configuración:
+
+```powershell
+Copy-Item scripts/environment.example.ps1 scripts/environment.local.ps1
+```
+
+Editar environment.local.ps1 indicando:
+
+- MC_NODE_HOME: directorio que contiene node.exe y npm.cmd.
+- MC_PLAYWRIGHT_HOME: directorio destinado a los navegadores de Playwright.
+
+Crear previamente el directorio elegido para los navegadores.
+
+Activar el entorno:
+
+```powershell
+.\scripts\activate.ps1
+```
+
+El script necesita que `node.exe`, `npm.cmd` y el directorio de navegadores existan. Verifica las versiones, antepone Node.js al `PATH` de la sesión, establece `PLAYWRIGHT_BROWSERS_PATH` y cambia el directorio actual a la raíz del repositorio. No modifica el `PATH` global. Si no se usa este mecanismo, basta con tener las versiones correctas de Node.js y npm en el `PATH`; Playwright puede instalar Chromium en su ubicación predeterminada.
+
+`environment.local.ps1` es **código ejecutable**: la activación lo carga en el contexto del script. Crearlo a partir de la plantilla local y no ejecutar una copia ajena sin revisarla. No incorporarlo al repositorio.
+
+La activación debe realizarse en cada terminal nueva cuando se utilice este mecanismo.
+
+## 5. Instalar las dependencias
+
+Desde la raíz del repositorio:
+
+```powershell
+npm.cmd ci --strict-peer-deps
+```
+
+El archivo package-lock.json garantiza la instalación de las versiones registradas.
+
+No utilizar --force ni --legacy-peer-deps para resolver incompatibilidades sin investigar su causa.
+
+**ESLint en E0:** el ejecutable del workspace es 10.17.0. El preset de Next.js admite ESLint `>=9`, pero los plugins transitivos Import, JSX A11y y React todavía declaran pares hasta 9; npm conserva una resolución 9.39.5 y avisa que esa rama ya no tiene soporte. La instalación estricta y lint pasan con el lockfile actual. No se cambia el ejecutable a una rama fuera de soporte: revisar la resolución cuando los plugins declaren soporte para 10.
+
+## 6. Preparar Supabase local
+
+Iniciar Docker y comprobar su funcionamiento:
+
+```powershell
+docker version
+docker compose version
+```
+
+Iniciar Supabase:
+
+```powershell
+npx.cmd supabase start
+```
+
+La primera ejecución descargará las imágenes Docker necesarias.
+
+Consultar los servicios:
+
+```powershell
+npx.cmd supabase status
+```
+
+No compartir públicamente la salida completa de este comando, ya que contiene credenciales locales.
+
+No es necesario vincular un proyecto remoto.
+
+### Reconstruir la base de datos local
+
+Para aplicar las migraciones y el seed desde cero:
+
+```powershell
+npx.cmd supabase db reset
+```
+
+Este comando elimina la base de datos local y la reconstruye aplicando las migraciones y el seed. Es una operación destructiva sobre los datos locales.
+
+En la CLI 3.7.0 el destino es local por defecto. Para E0, no agregar `--remote`; comprobar el contexto de Docker y que el stack seleccionado pertenece al bootstrap antes de borrar sus datos. `npm.cmd exec -- supabase migration list` permite inspeccionar el historial local.
+
+La reconstrucción local se validó el 17/12/2026. El historial de migraciones quedó vacío y las cuatro pruebas pgTAP de `supabase/tests/bootstrap_test.sql` se aprobaron después del reset. Supabase puede mostrar una advertencia esperada al ignorar `migrations/.gitkeep`.
+
+Actualmente no existen migraciones ni datos funcionales; las pruebas propias del esquema quedarán pendientes al incorporarse el modelo de datos del marketplace.
+
+## 7. Configurar la aplicación web
+
+```powershell
+Copy-Item apps/web/.env.example apps/web/.env.local
+```
+
+Editar apps/web/.env.local con los valores del entorno local:
+
+- NEXT_PUBLIC_SUPABASE_URL: URL de la API local.
+- NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: clave publicable del entorno local.
+
+Obtener estos valores mediante supabase status.
+
+Usar únicamente una clave `sb_publishable_…`: los clientes rechazan otros formatos, incluidas las claves JWT heredadas. No utilizar claves secretas o privilegiadas en variables NEXT_PUBLIC.
+
+## 8. Instalar Chromium
+
+```powershell
+npm.cmd exec --workspace=web -- playwright install chromium
+```
+
+Si se ha activado el entorno mediante el script, Playwright utilizará el directorio configurado por el desarrollador.
+
+## 9. Iniciar la aplicación
+
+```powershell
+npm.cmd run dev
+```
+
+Abrir http://127.0.0.1:3000. El servidor web de desarrollo escucha solo en loopback.
+
+Detener el servidor con Ctrl+C cuando sea necesario.
+
+## 10. Ejecutar las validaciones
+
+Con las dependencias instaladas, Supabase local en ejecución y Chromium instalado según los pasos anteriores, ejecutar desde la raíz del repositorio en este orden:
+
+```powershell
+npm.cmd run lint
+npm.cmd run typecheck
+npm.cmd run test
+npm.cmd run test:db
+npm.cmd run build
+npm.cmd run test:e2e
+npm.cmd run test:integration
+```
+
+- `typecheck` genera los tipos de Next.js antes de ejecutar TypeScript; no requiere una compilación previa.
+- `test:db` requiere Supabase local en ejecución.
+- `test:e2e` requiere Chromium y la compilación de `build`; Playwright inicia su propio servidor en el puerto 3100 y comprueba la portada y el CSS computado de Tailwind.
+- `test:integration` requiere Chromium, el stack local activo y el puerto 3101 libre. No requiere `.env.local` ni una compilación previa. Consulta la CLI sin imprimir su salida y pasa al proceso de prueba solo la URL de loopback y la clave publicable como configuración de Supabase. La aplicación aislada importa los clientes reales y realiza una lectura anónima de la lista de buckets de Storage durante el renderizado del servidor y desde Chromium. No crea usuarios, tablas ni datos, no incorpora rutas al build de producción y no certifica sesiones, refresco, autenticación institucional ni políticas del marketplace.
+
+**Evidencia del cierre local de E0:** en Windows con Node 24.24.0, npm 11.21.3 y Docker Desktop pasaron la instalación estricta, lint, typecheck, las seis pruebas Vitest, el build y ambos smoke de Playwright. El reset local aplicó el seed, dejó cero migraciones y pasó las cuatro aserciones de pgTAP. `npm audit` no reportó avisos para el lockfile en esa ejecución. La reproducción independiente y la primera ejecución de CI en Ubuntu siguen pendientes.
+
+## 11. Herramientas de desarrollo asistido por IA
+
+El repositorio incluye configuración compartida para OpenCode y Engram.
+
+Las herramientas deben instalarse y configurarse individualmente en cada computadora.
+
+Antes de utilizar agentes:
+
+- Leer AGENTS.md.
+- Verificar que OpenCode reconoce la configuración del repositorio.
+- Comprobar que Engram resuelve `mercadocampus` como identificador efectivo. La [configuración de Engram](../../.engram/config.json) declara `MercadoCampus`; esa diferencia de mayúsculas ya se comprobó en el bootstrap E0.
+- Inicializar el índice local de CodeGraph cuando se utilice esta herramienta.
+- Mantener las credenciales y memorias personales fuera del repositorio.
+
+Plan deniega las herramientas por defecto y habilita solo herramientas de análisis concretas. La configuración resuelta se comprobó con OpenCode 1.19.6 mediante `opencode --pure debug agent plan`: las herramientas mutantes de MCP no listadas quedan denegadas. Este control no es un aislamiento del sistema operativo: configuraciones externas, plugins y sus procesos pueden alterar el comportamiento. Revisar los permisos efectivos tras cambiar de perfil o versión. Reiniciar OpenCode después de editar la configuración para aplicarla.
+
+### Registro de skills
+
+El registro de skills (`.atl/skill-registry.md` y su caché `.atl/.skill-registry.cache.json`) es un archivo generado, no versionado e independiente en cada computadora. Contiene rutas absolutas locales, por lo que el directorio `.atl/` completo está excluido mediante `.gitignore`.
+
+- Versión validada localmente: Gentle AI 4.4.0.
+- Regeneración automática: al iniciar OpenCode en el repositorio, el plugin correspondiente de Gentle AI ejecuta la actualización del registro.
+- Regeneración manual:
+
+```powershell
+gentle-ai skill-registry refresh --cwd . --force
+```
+
+El registro solo indexa skills ya presentes en el entorno; no instala ni distribuye skills. Que una skill figure en el registro no garantiza que esté instalada en otra computadora: cada desarrollador debe instalar las skills acordadas. Cuando se incorporen skills específicas del proyecto, estas deberán versionarse como archivos del repositorio en una ubicación escaneada por el registro, por ejemplo `skills/` o `.opencode/skills/`, para que ambos desarrolladores dispongan de las mismas.
+
+La memoria local de un agente no sustituye la documentación compartida.
+
+## 12. Finalizar una sesión de trabajo
+
+Detener el servidor de desarrollo con Ctrl+C.
+
+Si no se necesita continuar utilizando Supabase:
+
+```powershell
+npx.cmd supabase stop
+```
+
+No es necesario eliminar contenedores, imágenes o volúmenes.
+
+## 13. Seguridad
+
+- No utilizar datos reales de estudiantes durante el desarrollo local.
+- No incorporar archivos .env.local, secretos o configuraciones personales a Git.
+- No vincular ni modificar entornos remotos sin autorización.
+- No exponer los servicios locales a Internet.
+- En Docker Desktop se observó que la API, PostgreSQL, Studio y el correo de prueba se publican en todas las interfaces IPv4 e IPv6 del host (`54321` a `54324`). Las URLs de loopback de la guía no restringen Docker. Usar una red de confianza, restringir conexiones entrantes con el firewall y detener el stack cuando no se utilice.
+- No ejecutar operaciones destructivas sin comprender su alcance.
+
+Antes de publicar, revisar la lista final de archivos y los commits que se enviarán. Confirmar que `.env.example` contiene solo valores de ejemplo y que los archivos locales, secretos, rutas personales y artefactos generados no forman parte del contenido destinado a GitHub. Las reglas de exclusión no retiran archivos que ya estén en el índice o historial.
+
+## 14. Criterios de reproducción
+
+El entorno se considera reproducido cuando el desarrollador puede:
+
+- Activar las versiones correctas de Node.js y npm.
+- Instalar las dependencias desde el lockfile.
+- Iniciar y detener Supabase local.
+- Configurar e iniciar la aplicación web.
+- Ejecutar correctamente las validaciones disponibles.
+- Utilizar las herramientas de desarrollo acordadas.
+- Trabajar sin depender de rutas, credenciales o configuraciones de otro desarrollador.
+
+La reproducción debe comprobarse de manera independiente en cada computadora.

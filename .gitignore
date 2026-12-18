@@ -1,0 +1,25 @@
+node_modules/
+.next/
+out/
+dist/
+coverage/
+.vercel/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+*.log
+
+# AI development tools
+.codegraph/
+.engram/*
+!.engram/config.json
+.atl/
+
+# Playwright
+test-results/
+playwright-report/
+playwright/.cache/
+
+# Local development environment
+scripts/environment.local.ps1

@@ -1,0 +1,32 @@
+﻿{
+  "$schema": "https://opencode.ai/config.json",
+  "share": "disabled",
+  "agent": {
+    "plan": {
+      "permission": {
+        "*": "deny",
+        "read": {
+          "*": "allow",
+          "*.env*": "deny",
+          "*.env.example": "allow",
+          "*environment.local.ps1": "deny",
+          "*.pem": "deny",
+          "*.key": "deny"
+        },
+        "glob": "allow",
+        "grep": "allow",
+        "skill": "allow",
+        "question": "allow",
+        "webfetch": "allow",
+        "edit": "deny",
+        "bash": "deny",
+        "task": "deny"
+      }
+    }
+  },
+  "mcp": {
+    "firebase": {
+      "enabled": false
+    }
+  }
+}

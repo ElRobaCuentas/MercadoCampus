@@ -1,0 +1,7 @@
+-- MercadoCampus: datos iniciales del entorno local.
+--
+-- Este archivo se ejecuta después de las migraciones.
+-- Utilizar únicamente datos ficticios.
+-- No incorporar datos personales ni credenciales reales.
+--
+-- El bootstrap E0 todavía no contiene datos funcionales.

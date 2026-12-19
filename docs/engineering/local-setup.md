@@ -133,7 +133,7 @@ En la CLI 3.7.0 el destino es local por defecto. Para E0, no agregar `--remote`;
 
 La reconstrucción local se validó el 17/12/2026. El historial de migraciones quedó vacío y las cuatro pruebas pgTAP de `supabase/tests/bootstrap_test.sql` se aprobaron después del reset. Supabase puede mostrar una advertencia esperada al ignorar `migrations/.gitkeep`.
 
-Actualmente no existen migraciones ni datos funcionales; las pruebas propias del esquema quedarán pendientes al incorporarse el modelo de datos del marketplace.
+El modelo de datos del marketplace aún no tiene migraciones; las pruebas propias del esquema quedarán pendientes al incorporarse. La migración del hook de alta institucional se describe a continuación.
 
 ### Habilitar Google OAuth local
 
@@ -199,6 +199,63 @@ Start-Process "http://127.0.0.1:54321/auth/v1/authorize?provider=google"
 El flujo de comprobación debe abrirse en una ventana privada y probarse por separado con cada cuenta de prueba. El resultado esperado es que Google redirija al callback de Supabase, que Auth registre la identidad en Supabase Studio local y que el navegador vuelva a `http://127.0.0.1:3000` sin error. Probar también la cancelación del consentimiento y verificar que no crea una sesión nueva.
 
 Estas comprobaciones validan Google ↔ Supabase Auth. No prueban las sesiones SSR de la aplicación porque su implementación sigue pendiente. La URL de retorno directa puede contener tokens: no copiarla, registrarla ni compartir capturas o archivos HAR. Al finalizar, confirmar que `supabase/.env.local` sigue ignorado y fuera del índice de Git.
+
+### Restringir el alta al dominio institucional
+
+El hook Before User Created rechaza cualquier alta cuyo correo no pertenezca exactamente al dominio `unmsm.edu.pe`, sin distinguir mayúsculas. La regla se aplica cuando Supabase Auth intenta crear un usuario por Google OAuth o por un futuro flujo de alta con correo. No impide el inicio de sesión de cuentas existentes.
+
+La función se define en la migración `supabase/migrations/20261219000000_restrict_signup_to_institutional_email.sql`, dentro del esquema privado `auth_hooks`, y solo `supabase_auth_admin` puede ejecutarla. El hook se activa en `supabase/config.jsonc`.
+
+El hook controla la creación de cuentas, no la autorización ni cada inicio de sesión. No revalida usuarios existentes al refrescar sesiones o cambiar correo, y no intercepta escrituras SQL directas. La confirmación de correo y los métodos de alta por correo quedan pendientes; cuando se habilite un flujo que cree usuarios, el hook aplicará la misma regla. La autorización sobre datos del marketplace seguirá dependiendo de permisos y RLS.
+
+Con el stack local en ejecución, aplicar la migración y validarla sin reconstruir la base:
+
+1. Confirmar el contexto de Docker y que la migración pendiente es la esperada:
+
+```powershell
+docker context show
+npx.cmd supabase config validate
+npx.cmd supabase migration list
+```
+
+`config validate` comprueba la sintaxis y los valores de la configuración versionada; no valida que Auth pueda ejecutar la función. En la lista local, la única migración pendiente debe ser `20261219000000_restrict_signup_to_institutional_email.sql`.
+
+2. Aplicar las migraciones pendientes sobre la base existente:
+
+```powershell
+npx.cmd supabase migration up
+npx.cmd supabase migration list
+```
+
+No usar `supabase db reset`: elimina los datos locales. Si la migración falla, detenerse antes de reiniciar Supabase.
+
+3. Ejecutar las pruebas pgTAP con la migración aplicada:
+
+```powershell
+npm.cmd run test:db
+```
+
+`supabase/tests/institutional_signup_hook_test.sql` valida la regla de dominio y los permisos efectivos de la función.
+
+4. Reiniciar Supabase para que Auth cargue la configuración del hook:
+
+```powershell
+npx.cmd supabase stop
+npx.cmd supabase start
+curl.exe --fail --silent --show-error http://127.0.0.1:54321/auth/v1/health
+```
+
+`supabase stop` conserva los volúmenes locales. No usar `stop --no-backup`.
+
+5. Validar el rechazo en Google OAuth en una ventana privada. Antes del intento, anotar en Studio local los conteos de `auth.users`, `auth.identities` y `auth.sessions`. Abrir el flujo OAuth:
+
+```powershell
+Start-Process "http://127.0.0.1:54321/auth/v1/authorize?provider=google"
+```
+
+Completar el consentimiento con la cuenta personal autorizada como usuario de prueba en Google Cloud. El retorno debe mostrar el error de política del hook y los tres conteos deben permanecer iguales: no se crea usuario, identidad ni sesión. No copiar ni compartir correos, URLs de retorno, tokens ni capturas de sesión. Después, iniciar sesión con la cuenta institucional existente y confirmar que obtiene una sesión nueva.
+
+La aceptación de una nueva alta institucional se comprueba en las pruebas pgTAP. Una prueba OAuth de alta institucional nueva requeriría otra cuenta institucional autorizada en Google Cloud; no eliminar ni reemplazar la cuenta existente para realizarla.
 
 ## 7. Configurar la aplicación web
 

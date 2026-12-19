@@ -206,7 +206,7 @@ El hook Before User Created rechaza cualquier alta cuyo correo no pertenezca exa
 
 La función se define en la migración `supabase/migrations/20261219000000_restrict_signup_to_institutional_email.sql`, dentro del esquema privado `auth_hooks`, y solo `supabase_auth_admin` puede ejecutarla. El hook se activa en `supabase/config.jsonc`.
 
-El hook controla la creación de cuentas, no la autorización ni cada inicio de sesión. No revalida usuarios existentes al refrescar sesiones o cambiar correo, y no intercepta escrituras SQL directas. La confirmación de correo y los métodos de alta por correo quedan pendientes; cuando se habilite un flujo que cree usuarios, el hook aplicará la misma regla. La autorización sobre datos del marketplace seguirá dependiendo de permisos y RLS.
+El hook controla la creación de cuentas, no la autorización ni cada inicio de sesión. No revalida usuarios existentes al refrescar sesiones o cambiar correo, y no intercepta escrituras SQL directas. La confirmación de correo está activada y el alta por correo queda sujeta al hook y a la confirmación del buzón. La autorización sobre datos del marketplace seguirá dependiendo de permisos y RLS.
 
 Con el stack local en ejecución, aplicar la migración y validarla sin reconstruir la base:
 
@@ -256,6 +256,103 @@ Start-Process "http://127.0.0.1:54321/auth/v1/authorize?provider=google"
 Completar el consentimiento con la cuenta personal autorizada como usuario de prueba en Google Cloud. El retorno debe mostrar el error de política del hook y los tres conteos deben permanecer iguales: no se crea usuario, identidad ni sesión. No copiar ni compartir correos, URLs de retorno, tokens ni capturas de sesión. Después, iniciar sesión con la cuenta institucional existente y confirmar que obtiene una sesión nueva.
 
 La aceptación de una nueva alta institucional se comprueba en las pruebas pgTAP. Una prueba OAuth de alta institucional nueva requeriría otra cuenta institucional autorizada en Google Cloud; no eliminar ni reemplazar la cuenta existente para realizarla.
+
+### Enviar OTP con Mailpit o Resend
+
+`auth.email.enable_confirmations` está en `true`. Los códigos OTP tienen 6 dígitos y caducan a los 3600 segundos. Las plantillas `magic_link` y `confirmation` usan `supabase/templates/email-otp.html`, que muestra `{{ .Token }}` y no incluye enlaces de autenticación. `recovery`, `invite` y los demás flujos conservan sus plantillas predeterminadas.
+
+Mailpit sigue siendo el transporte predeterminado. `auth.email.smtp.enabled` está en `false`; el bloque SMTP apunta a `smtp.resend.com` en el puerto 465 para habilitarlo solo durante una prueba manual. La cuenta de Resend usa el remitente de prueba `onboarding@resend.dev`. Ese remitente solo entrega al correo propietario de la cuenta de Resend: antes de intentar una entrega real, confirmar en privado que coincide con el correo del usuario institucional existente. Si no coincide, Resend rechaza el envío a ese destinatario y la prueba real queda bloqueada; no comprar dominios ni modificar la cuenta de Resend para evitarlo.
+
+Agregar las variables siguientes a `supabase/.env.local`, conservando las de Google y sin versionar el archivo. No copiar la clave en `supabase/.env.example`, en documentación ni en la terminal:
+
+```dotenv
+SUPABASE_AUTH_EMAIL_SMTP_ENABLED=false
+SUPABASE_AUTH_EMAIL_SMTP_PASS=<clave Sending access de Resend>
+```
+
+La terminal tiene precedencia sobre `.env.local`. La variable `SUPABASE_AUTH_EMAIL_SMTP_ENABLED` solo se activa en la sesión de prueba; si se deja en `true` en el archivo privado, Mailpit deja de ser el transporte predeterminado. La clave de Resend es la contraseña SMTP y no debe usarse en variables `NEXT_PUBLIC_*`.
+
+#### Validar con Mailpit
+
+1. Confirmar que el SMTP externo está desactivado, validar la configuración y reiniciar Supabase:
+
+```powershell
+$env:SUPABASE_AUTH_EMAIL_SMTP_ENABLED = 'false'
+npx.cmd supabase config validate --resolve-env
+npx.cmd supabase stop
+npx.cmd supabase start
+curl.exe --fail --silent --show-error http://127.0.0.1:54321/auth/v1/health
+```
+
+`supabase stop` conserva los volúmenes. No usar `stop --no-backup` ni `db reset`.
+
+2. Anotar en Supabase Studio local el UUID y el conteo de `auth.users` de la cuenta institucional existente. Usar solo la clave publicable local y la dirección de esa cuenta:
+
+```powershell
+$authUrl = 'http://127.0.0.1:54321/auth/v1'
+$headers = @{ apikey = (Read-Host 'Clave publicable de Supabase local') }
+$email = Read-Host 'Correo institucional de la cuenta existente'
+$expectedUserId = Read-Host 'UUID de esa cuenta'
+
+Invoke-RestMethod -Method Post -Uri "$authUrl/otp" -Headers $headers `
+  -ContentType 'application/json' `
+  -Body (@{ email = $email; create_user = $false } | ConvertTo-Json -Compress) |
+  Out-Null
+```
+
+3. Abrir `http://127.0.0.1:54324`, comprobar que el mensaje muestra un código de 6 dígitos y no un enlace de acceso, y verificar el OTP sin imprimirlo:
+
+```powershell
+$otp = Read-Host 'Código OTP recibido' -AsSecureString
+$token = [pscredential]::new('otp', $otp).GetNetworkCredential().Password
+try {
+  $result = Invoke-RestMethod -Method Post -Uri "$authUrl/verify" -Headers $headers `
+    -ContentType 'application/json' `
+    -Body (@{ email = $email; token = $token; type = 'email' } | ConvertTo-Json -Compress)
+
+  [bool]($result.access_token -and $result.user.id -eq $expectedUserId)
+} finally {
+  Remove-Variable otp, token, result -ErrorAction SilentlyContinue
+}
+```
+
+El resultado debe ser `True`. En Studio, el conteo de `auth.users` debe seguir igual y la identidad de Google debe apuntar al mismo UUID. La verificación puede añadir una identidad de correo bajo ese UUID: lo exigible es que no cree otro usuario. No eliminar identidades ni sesiones para limpiar la prueba.
+
+Para comprobar que el hook institucional sigue activo, se puede hacer un intento separado con `create_user: true` y un correo ficticio ajeno al dominio. Debe fallar sin crear usuario, identidad ni sesión. No usar un correo real ajeno ni borrar cuentas existentes.
+
+#### Validar con Resend
+
+1. Con la clave `SUPABASE_AUTH_EMAIL_SMTP_PASS` ya cargada en `supabase/.env.local`, activar SMTP externo solo en esa terminal, validar y reiniciar:
+
+```powershell
+$env:SUPABASE_AUTH_EMAIL_SMTP_ENABLED = 'true'
+npx.cmd supabase config validate --resolve-env
+npx.cmd supabase stop
+npx.cmd supabase start
+curl.exe --fail --silent --show-error http://127.0.0.1:54321/auth/v1/health
+```
+
+Si la validación falla, detenerse sin mostrar el valor de las variables privadas. El límite actual de `auth.rate_limit.email_sent` es de 2 correos por hora: no repetir solicitudes ni aumentar el límite para esta prueba.
+
+2. Repetir la solicitud y verificación de OTP de los pasos anteriores contra el mismo correo institucional y el mismo `$expectedUserId`. Confirmar la recepción en el buzón de esa cuenta y el envío en el panel de Resend. La API puede responder correctamente aunque la entrega falle; el criterio de aceptación incluye la recepción real, el mismo UUID y el mismo conteo de `auth.users`.
+
+Si Resend rechaza el remitente o el destinatario, o falla la conexión SMTP, Auth no reintenta automáticamente por Mailpit. No registrar ni compartir códigos, tokens, URL de retorno ni la clave.
+
+3. Restaurar Mailpit y retirar el override de la sesión:
+
+```powershell
+$env:SUPABASE_AUTH_EMAIL_SMTP_ENABLED = 'false'
+npx.cmd supabase stop
+npx.cmd supabase start
+Remove-Item Env:SUPABASE_AUTH_EMAIL_SMTP_ENABLED
+```
+
+#### Limitaciones de esta configuración
+
+- El registro con correo y contraseña sigue habilitado para direcciones institucionales, pero ahora requiere confirmar el buzón. El hook no reemplaza esa confirmación. No se añadieron políticas de contraseña, interfaces de alta, recuperación ni verificación de correo.
+- La confirmación de correo usa la plantilla `confirmation` con un código. Verificar un código de alta desde una interfaz queda fuera de esta tarea; no se implementan pantallas ni flujos adicionales.
+- La prueba real con Resend solo cubre el correo propietario de la cuenta de Resend. No demuestra entregas a otros destinatarios ni a dominios verificados.
+- El resultado `True` de `/verify` acredita una sesión para el UUID esperado, no la entrega del correo. La entrega debe comprobarse en el buzón y en Resend.
 
 ## 7. Configurar la aplicación web
 

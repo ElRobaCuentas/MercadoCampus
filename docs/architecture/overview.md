@@ -86,9 +86,9 @@ No se deben introducir modificaciones manuales en producción que no puedan repr
 
 La autenticación y la autorización son responsabilidades diferentes.
 
-Supabase Auth proporcionará la infraestructura de identidad y sesiones.
+Supabase Auth será la infraestructura de identidad y sesiones de la aplicación. En el entorno local se validó técnicamente la viabilidad de Google OAuth, la autenticación mediante OTP por correo, la entrega con Mailpit y Resend, y la restricción de alta al dominio institucional. Esta validación se registra en [E0-04 — Viabilidad institucional](../planning/e0-04-institutional-viability.md).
 
-Las reglas de elegibilidad institucional se implementarán conforme a la especificación del producto y a la validación técnica correspondiente.
+La viabilidad técnica no equivale a la implementación funcional. La integración con Next.js, las sesiones de aplicación, los perfiles, la revocación y los permisos permanecen pendientes. El hook de alta restringe la creación de usuarios, pero no constituye por sí solo un sistema completo de autorización institucional.
 
 El acceso a datos deberá protegerse mediante RLS, permisos de mínimo privilegio y validaciones del lado del servidor cuando corresponda.
 
@@ -151,7 +151,7 @@ Cualquier incorporación futura deberá responder a una necesidad demostrada y q
 
 ## 11. Estado de implementación
 
-Al cierre de la preparación documental inicial:
+Estado documentado al 19/12/2026:
 
 | Elemento | Estado |
 |---|---|
@@ -162,12 +162,13 @@ Al cierre de la preparación documental inicial:
 | Infraestructura de pruebas | Implementada y validada localmente. |
 | GitHub Actions | Configurado, pendiente de ejecución remota. |
 | Esquema de datos del marketplace | Pendiente. |
-| Autenticación institucional | Pendiente. |
+| Autenticación institucional — viabilidad técnica | Validada localmente el 19/12/2026: Google OAuth, OTP con Mailpit y Resend, restricción de alta e identidad única. Ver [registro E0-04](../planning/e0-04-institutional-viability.md). |
+| Autenticación institucional — implementación funcional | Pendiente: integración con Next.js, sesiones de aplicación, perfiles, revocación y permisos. |
 | Módulos funcionales | Pendientes. |
 | Back-office administrativo | Pendiente. |
 | Infraestructura de producción | Pendiente. |
 
-La existencia de una infraestructura operativa no implica que las funcionalidades del producto estén implementadas o validadas.
+La viabilidad técnica validada de E0-04 no implica que la autenticación institucional esté funcionalmente implementada en la aplicación. La existencia de una infraestructura operativa tampoco implica que las funcionalidades del producto estén implementadas o validadas.
 
 ## 12. Evolución de la arquitectura
 
@@ -183,4 +184,5 @@ No se debe introducir complejidad técnica sin una justificación concreta.
 - [Aplicación web](../../apps/web/README.md)
 - [Supabase](../../supabase/README.md)
 - [Configuración del entorno local](../engineering/local-setup.md)
+- [Registro E0-04 — Viabilidad institucional](../planning/e0-04-institutional-viability.md)
 - [Instrucciones para agentes](../../AGENTS.md)

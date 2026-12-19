@@ -111,6 +111,14 @@ No compartir públicamente la salida completa de este comando, ya que contiene c
 
 No es necesario vincular un proyecto remoto.
 
+Para validar la sintaxis y los valores de la configuración sin leer archivos de entorno:
+
+```powershell
+npx.cmd supabase config validate
+```
+
+Con `--resolve-env`, el comando además lee la terminal y los archivos de entorno disponibles, incluido `supabase/.env.local` si existe, y comprueba que las referencias `env()` puedan resolverse.
+
 ### Reconstruir la base de datos local
 
 Para aplicar las migraciones y el seed desde cero:
@@ -125,7 +133,267 @@ En la CLI 3.7.0 el destino es local por defecto. Para E0, no agregar `--remote`;
 
 La reconstrucción local se validó el 17/12/2026. El historial de migraciones quedó vacío y las cuatro pruebas pgTAP de `supabase/tests/bootstrap_test.sql` se aprobaron después del reset. Supabase puede mostrar una advertencia esperada al ignorar `migrations/.gitkeep`.
 
-Actualmente no existen migraciones ni datos funcionales; las pruebas propias del esquema quedarán pendientes al incorporarse el modelo de datos del marketplace.
+El modelo de datos del marketplace aún no tiene migraciones; las pruebas propias del esquema quedarán pendientes al incorporarse. La migración del hook de alta institucional se describe a continuación.
+
+### Habilitar Google OAuth local
+
+El proveedor `google` se declara en `supabase/config.jsonc` con `enabled: false` y `skip_nonce_check: false`. Conservar `skip_nonce_check` en `false`: el flujo web previsto usa redirección OAuth y no requiere omitir la comprobación de nonce.
+
+La configuración versionada usa `http://127.0.0.1:3000` en `auth.site_url` y `auth.additional_redirect_urls`. En Google Cloud, el cliente OAuth debe tener registrados:
+
+- Origen JavaScript: `http://127.0.0.1:3000`.
+- Redirect URI: `http://127.0.0.1:54321/auth/v1/callback`.
+- Como usuarios de prueba, las cuentas que se usarán localmente si el cliente está en modo de prueba.
+
+La plantilla versionada es `supabase/.env.example` y no contiene secretos. La copia operativa es `supabase/.env.local`, excluida por `supabase/.gitignore`. No compartir sus valores ni incluirla en el índice de Git.
+
+1. Confirmar que la copia local está ignorada y no registrada en Git:
+
+```powershell
+git check-ignore -v -- supabase/.env.local
+git ls-files -- supabase/.env.local
+```
+
+`git check-ignore` debe mostrar la regla de exclusión y `git ls-files` no debe devolver nada. Si `.env.local` ya está registrado en el índice, detenerse: `.gitignore` no deja de rastrear archivos ya registrados.
+
+2. Crear la copia privada si todavía no existe:
+
+```powershell
+if (-not (Test-Path -LiteralPath "supabase/.env.local")) {
+  Copy-Item supabase/.env.example supabase/.env.local
+}
+```
+
+3. Editar `supabase/.env.local` y asignar:
+
+- `SUPABASE_AUTH_EXTERNAL_GOOGLE_ENABLED=true`.
+- `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID` con el ID del cliente OAuth.
+- `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET` con el secreto del cliente OAuth.
+
+La CLI 3.7.0 reconoce esos nombres como overrides de `auth.external.google`. Las variables ya definidas en la terminal tienen precedencia sobre los archivos locales. No usar variables `NEXT_PUBLIC_*` para estas credenciales.
+
+4. Validar la configuración y los archivos de entorno:
+
+```powershell
+npx.cmd supabase config validate --resolve-env
+```
+
+Este comando valida la sintaxis de `config.jsonc` y las referencias `env()`; los overrides directos `SUPABASE_AUTH_EXTERNAL_GOOGLE_*` se aplican y validan al resolver la configuración en `supabase start` (o `supabase status`). Pueden aparecer advertencias `env_unset` de otras variables opcionales no configuradas; no invalidan la comprobación si el comando termina con éxito.
+
+5. Reiniciar Supabase local para aplicar la configuración:
+
+```powershell
+npx.cmd supabase stop
+npx.cmd supabase start
+```
+
+`supabase stop` conserva los volúmenes locales. No usar `stop --no-backup`, que los elimina, ni `db reset`, que reconstruye la base de datos. No reiniciar solo el contenedor de Auth: `start` vuelve a crear los servicios con la configuración nueva.
+
+6. Con la aplicación disponible en `http://127.0.0.1:3000` (por ejemplo, mediante `npm.cmd run dev`), comprobar el servicio y abrir el flujo OAuth:
+
+```powershell
+curl.exe --fail --silent --show-error http://127.0.0.1:54321/auth/v1/health
+Start-Process "http://127.0.0.1:54321/auth/v1/authorize?provider=google"
+```
+
+El flujo de comprobación debe abrirse en una ventana privada y probarse por separado con cada cuenta de prueba. El resultado esperado es que Google redirija al callback de Supabase, que Auth registre la identidad en Supabase Studio local y que el navegador vuelva a `http://127.0.0.1:3000` sin error. Probar también la cancelación del consentimiento y verificar que no crea una sesión nueva.
+
+Estas comprobaciones validan Google ↔ Supabase Auth. No prueban las sesiones SSR de la aplicación porque su implementación sigue pendiente. La URL de retorno directa puede contener tokens: no copiarla, registrarla ni compartir capturas o archivos HAR. Al finalizar, confirmar que `supabase/.env.local` sigue ignorado y fuera del índice de Git.
+
+### Restringir el alta al dominio institucional
+
+El hook Before User Created rechaza cualquier alta cuyo correo no pertenezca exactamente al dominio `unmsm.edu.pe`, sin distinguir mayúsculas. La regla se aplica cuando Supabase Auth intenta crear un usuario por Google OAuth o por un futuro flujo de alta con correo. No impide el inicio de sesión de cuentas existentes.
+
+La función se define en la migración `supabase/migrations/20261219000000_restrict_signup_to_institutional_email.sql`, dentro del esquema privado `auth_hooks`. Supabase Auth la ejecuta con el rol `supabase_auth_admin`; `PUBLIC`, `anon`, `authenticated` y `service_role` no tienen `USAGE` sobre el esquema ni `EXECUTE` sobre la función. El hook se activa en `supabase/config.jsonc`.
+
+El hook controla la creación de cuentas, no la autorización ni cada inicio de sesión. No revalida usuarios existentes al refrescar sesiones o cambiar correo, y no intercepta escrituras SQL directas. La confirmación de correo está activada y el alta por correo queda sujeta al hook y a la confirmación del buzón. La autorización sobre datos del marketplace seguirá dependiendo de permisos y RLS.
+
+Con el stack local en ejecución, aplicar la migración y validarla sin reconstruir la base:
+
+1. Confirmar el contexto de Docker y que la migración pendiente es la esperada:
+
+```powershell
+docker context show
+npx.cmd supabase config validate
+npx.cmd supabase migration list
+```
+
+`config validate` comprueba la sintaxis y los valores de la configuración versionada; no valida que Auth pueda ejecutar la función. En la lista local, la única migración pendiente debe ser `20261219000000_restrict_signup_to_institutional_email.sql`.
+
+2. Aplicar las migraciones pendientes sobre la base existente:
+
+```powershell
+npx.cmd supabase migration up
+npx.cmd supabase migration list
+```
+
+No usar `supabase db reset`: elimina los datos locales. Si la migración falla, detenerse antes de reiniciar Supabase.
+
+3. Ejecutar las pruebas pgTAP con la migración aplicada:
+
+```powershell
+npm.cmd run test:db
+```
+
+`supabase/tests/institutional_signup_hook_test.sql` valida la regla de dominio y los permisos efectivos de la función.
+
+4. Reiniciar Supabase para que Auth cargue la configuración del hook:
+
+```powershell
+npx.cmd supabase stop
+npx.cmd supabase start
+curl.exe --fail --silent --show-error http://127.0.0.1:54321/auth/v1/health
+```
+
+`supabase stop` conserva los volúmenes locales. No usar `stop --no-backup`.
+
+5. Validar el rechazo en Google OAuth en una ventana privada. Antes del intento, anotar en Studio local los conteos de `auth.users`, `auth.identities` y `auth.sessions`. Abrir el flujo OAuth:
+
+```powershell
+Start-Process "http://127.0.0.1:54321/auth/v1/authorize?provider=google"
+```
+
+Completar el consentimiento con la cuenta personal autorizada como usuario de prueba en Google Cloud. El retorno debe mostrar el error de política del hook y los tres conteos deben permanecer iguales: no se crea usuario, identidad ni sesión. No copiar ni compartir correos, URLs de retorno, tokens ni capturas de sesión. Después, iniciar sesión con la cuenta institucional existente y confirmar que obtiene una sesión nueva.
+
+La aceptación de una nueva alta institucional se comprueba en las pruebas pgTAP. Una prueba OAuth de alta institucional nueva requeriría otra cuenta institucional autorizada en Google Cloud; no eliminar ni reemplazar la cuenta existente para realizarla.
+
+### Enviar OTP con Mailpit o Resend
+
+`auth.email.enable_confirmations` está en `true`. Los códigos OTP tienen 6 dígitos y caducan a los 3600 segundos. Las plantillas `magic_link` y `confirmation` usan `supabase/templates/email-otp.html`, que muestra `{{ .Token }}` y no incluye enlaces de autenticación. `recovery`, `invite` y los demás flujos conservan sus plantillas predeterminadas.
+
+Mailpit sigue siendo el transporte predeterminado. `auth.email.smtp.enabled` está en `false`; el bloque SMTP apunta a `smtp.resend.com` en el puerto 465 para habilitarlo solo durante una prueba manual. La cuenta de Resend usa el remitente de prueba `onboarding@resend.dev`. Ese remitente solo entrega al correo propietario de la cuenta de Resend: antes de intentar una entrega real, confirmar en privado que coincide con el correo del usuario institucional existente. Si no coincide, Resend rechaza el envío a ese destinatario y la prueba real queda bloqueada; no comprar dominios ni modificar la cuenta de Resend para evitarlo.
+
+Agregar las variables siguientes a `supabase/.env.local`, conservando las de Google y sin versionar el archivo. No copiar la clave en `supabase/.env.example`, en documentación ni en la terminal:
+
+```dotenv
+SUPABASE_AUTH_EMAIL_SMTP_ENABLED=false
+SUPABASE_AUTH_EMAIL_SMTP_PASS=<clave Sending access de Resend>
+```
+
+La terminal tiene precedencia sobre `.env.local`. La variable `SUPABASE_AUTH_EMAIL_SMTP_ENABLED` solo se activa en la sesión de prueba; si se deja en `true` en el archivo privado, Mailpit deja de ser el transporte predeterminado. La clave de Resend es la contraseña SMTP y no debe usarse en variables `NEXT_PUBLIC_*`.
+
+#### Validar con Mailpit
+
+1. Confirmar que el SMTP externo está desactivado, validar la configuración y reiniciar Supabase:
+
+```powershell
+$env:SUPABASE_AUTH_EMAIL_SMTP_ENABLED = 'false'
+npx.cmd supabase config validate --resolve-env
+npx.cmd supabase stop
+npx.cmd supabase start
+curl.exe --fail --silent --show-error http://127.0.0.1:54321/auth/v1/health
+```
+
+`supabase stop` conserva los volúmenes. No usar `stop --no-backup` ni `db reset`.
+
+2. Anotar en Supabase Studio local el UUID y el conteo de `auth.users` de la cuenta institucional existente. Usar solo la clave publicable local y la dirección de esa cuenta:
+
+```powershell
+$authUrl = 'http://127.0.0.1:54321/auth/v1'
+$headers = @{ apikey = (Read-Host 'Clave publicable de Supabase local') }
+$email = Read-Host 'Correo institucional de la cuenta existente'
+$expectedUserId = Read-Host 'UUID de esa cuenta'
+
+Invoke-RestMethod -Method Post -Uri "$authUrl/otp" -Headers $headers `
+  -ContentType 'application/json' `
+  -Body (@{ email = $email; create_user = $false } | ConvertTo-Json -Compress) |
+  Out-Null
+```
+
+3. Abrir `http://127.0.0.1:54324`, comprobar que el mensaje muestra un código de 6 dígitos y no un enlace de acceso, y verificar el OTP sin imprimirlo:
+
+```powershell
+$otp = Read-Host 'Código OTP recibido' -AsSecureString
+$token = [pscredential]::new('otp', $otp).GetNetworkCredential().Password
+try {
+  $result = Invoke-RestMethod -Method Post -Uri "$authUrl/verify" -Headers $headers `
+    -ContentType 'application/json' `
+    -Body (@{ email = $email; token = $token; type = 'email' } | ConvertTo-Json -Compress)
+
+  [bool]($result.access_token -and $result.user.id -eq $expectedUserId)
+} finally {
+  Remove-Variable otp, token, result -ErrorAction SilentlyContinue
+}
+```
+
+El resultado debe ser `True`. En Studio, el conteo de `auth.users` debe seguir igual y la identidad de Google debe apuntar al mismo UUID. La verificación puede añadir una identidad de correo bajo ese UUID: lo exigible es que no cree otro usuario. No eliminar identidades ni sesiones para limpiar la prueba.
+
+Para comprobar que el hook institucional sigue activo, se puede hacer un intento separado con `create_user: true` y un correo ficticio ajeno al dominio. Debe fallar sin crear usuario, identidad ni sesión. No usar un correo real ajeno ni borrar cuentas existentes.
+
+#### Validar el recorrido inverso OTP → Google
+
+Este recorrido comprueba que una cuenta creada primero por OTP conserva su UUID cuando después inicia sesión con Google con el mismo correo. Requiere una cuenta institucional de prueba que todavía no exista en Supabase local y que esté autorizada como usuario de prueba en el cliente OAuth. No eliminar cuentas existentes sin autorización expresa.
+
+1. Con Mailpit como transporte y el stack en ejecución, solicitar el alta por OTP con `create_user: true`:
+
+```powershell
+$authUrl = 'http://127.0.0.1:54321/auth/v1'
+$headers = @{ apikey = (Read-Host 'Clave publicable de Supabase local') }
+$email = Read-Host 'Correo institucional de prueba'
+
+Invoke-RestMethod -Method Post -Uri "$authUrl/otp" -Headers $headers `
+  -ContentType 'application/json' `
+  -Body (@{ email = $email; create_user = $true } | ConvertTo-Json -Compress) |
+  Out-Null
+```
+
+2. Abrir `http://127.0.0.1:54324`, verificar el código de 6 dígitos y conservar el UUID sin imprimirlo:
+
+```powershell
+$otp = Read-Host 'Código OTP recibido' -AsSecureString
+$token = [pscredential]::new('otp', $otp).GetNetworkCredential().Password
+try {
+  $result = Invoke-RestMethod -Method Post -Uri "$authUrl/verify" -Headers $headers `
+    -ContentType 'application/json' `
+    -Body (@{ email = $email; token = $token; type = 'email' } | ConvertTo-Json -Compress)
+
+  $otpUserId = $result.user.id
+} finally {
+  Remove-Variable otp, token, result -ErrorAction SilentlyContinue
+}
+```
+
+3. Con el mismo correo, abrir el flujo de Google en una ventana privada y completar el consentimiento:
+
+```powershell
+Start-Process "http://127.0.0.1:54321/auth/v1/authorize?provider=google"
+```
+
+4. En Supabase Studio local, comprobar que existe un único usuario para ese correo, que su UUID coincide con `$otpUserId` y que tiene dos identidades: correo y Google. El inicio de sesión con Google no debe crear otro usuario. No copiar ni compartir correos, UUID, códigos, tokens ni capturas de sesión.
+
+#### Validar con Resend
+
+1. Con la clave `SUPABASE_AUTH_EMAIL_SMTP_PASS` ya cargada en `supabase/.env.local`, activar SMTP externo solo en esa terminal, validar y reiniciar:
+
+```powershell
+$env:SUPABASE_AUTH_EMAIL_SMTP_ENABLED = 'true'
+npx.cmd supabase config validate --resolve-env
+npx.cmd supabase stop
+npx.cmd supabase start
+curl.exe --fail --silent --show-error http://127.0.0.1:54321/auth/v1/health
+```
+
+Si la validación falla, detenerse sin mostrar el valor de las variables privadas. El límite actual de `auth.rate_limit.email_sent` es de 2 correos por hora: no repetir solicitudes ni aumentar el límite para esta prueba.
+
+2. Repetir la solicitud y verificación de OTP de los pasos anteriores contra el mismo correo institucional y el mismo `$expectedUserId`. Confirmar la recepción en el buzón de esa cuenta y el envío en el panel de Resend. La API puede responder correctamente aunque la entrega falle; el criterio de aceptación incluye la recepción real, el mismo UUID y el mismo conteo de `auth.users`.
+
+Si Resend rechaza el remitente o el destinatario, o falla la conexión SMTP, Auth no reintenta automáticamente por Mailpit. No registrar ni compartir códigos, tokens, URL de retorno ni la clave.
+
+3. Restaurar Mailpit y retirar el override de la sesión:
+
+```powershell
+$env:SUPABASE_AUTH_EMAIL_SMTP_ENABLED = 'false'
+npx.cmd supabase stop
+npx.cmd supabase start
+Remove-Item Env:SUPABASE_AUTH_EMAIL_SMTP_ENABLED
+```
+
+#### Limitaciones de esta configuración
+
+- El registro con correo y contraseña sigue habilitado para direcciones institucionales, pero ahora requiere confirmar el buzón. El hook no reemplaza esa confirmación. No se añadieron políticas de contraseña, interfaces de alta, recuperación ni verificación de correo.
+- La confirmación de correo usa la plantilla `confirmation` con un código. Verificar un código de alta desde una interfaz queda fuera de esta tarea; no se implementan pantallas ni flujos adicionales.
+- La prueba real con Resend solo cubre el correo propietario de la cuenta de Resend. No demuestra entregas a otros destinatarios ni a dominios verificados.
+- El resultado `True` de `/verify` acredita una sesión para el UUID esperado, no la entrega del correo. La entrega debe comprobarse en el buzón y en Resend.
 
 ## 7. Configurar la aplicación web
 
@@ -229,6 +497,7 @@ No es necesario eliminar contenedores, imágenes o volúmenes.
 
 - No utilizar datos reales de estudiantes durante el desarrollo local.
 - No incorporar archivos .env.local, secretos o configuraciones personales a Git.
+- Mantener `supabase/.env.local` fuera del índice de Git y verificar su exclusión antes de completarlo; `supabase/.env.example` es la única plantilla versionable y debe conservar valores vacíos o de ejemplo.
 - No vincular ni modificar entornos remotos sin autorización.
 - No exponer los servicios locales a Internet.
 - En Docker Desktop se observó que la API, PostgreSQL, Studio y el correo de prueba se publican en todas las interfaces IPv4 e IPv6 del host (`54321` a `54324`). Las URLs de loopback de la guía no restringen Docker. Usar una red de confianza, restringir conexiones entrantes con el firewall y detener el stack cuando no se utilice.

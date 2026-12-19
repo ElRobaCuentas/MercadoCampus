@@ -111,6 +111,14 @@ No compartir públicamente la salida completa de este comando, ya que contiene c
 
 No es necesario vincular un proyecto remoto.
 
+Para validar la sintaxis y los valores de la configuración sin leer archivos de entorno:
+
+```powershell
+npx.cmd supabase config validate
+```
+
+Con `--resolve-env`, el comando además lee la terminal y los archivos de entorno disponibles, incluido `supabase/.env.local` si existe, y comprueba que las referencias `env()` puedan resolverse.
+
 ### Reconstruir la base de datos local
 
 Para aplicar las migraciones y el seed desde cero:
@@ -126,6 +134,71 @@ En la CLI 3.7.0 el destino es local por defecto. Para E0, no agregar `--remote`;
 La reconstrucción local se validó el 17/12/2026. El historial de migraciones quedó vacío y las cuatro pruebas pgTAP de `supabase/tests/bootstrap_test.sql` se aprobaron después del reset. Supabase puede mostrar una advertencia esperada al ignorar `migrations/.gitkeep`.
 
 Actualmente no existen migraciones ni datos funcionales; las pruebas propias del esquema quedarán pendientes al incorporarse el modelo de datos del marketplace.
+
+### Habilitar Google OAuth local
+
+El proveedor `google` se declara en `supabase/config.jsonc` con `enabled: false` y `skip_nonce_check: false`. Conservar `skip_nonce_check` en `false`: el flujo web previsto usa redirección OAuth y no requiere omitir la comprobación de nonce.
+
+La configuración versionada usa `http://127.0.0.1:3000` en `auth.site_url` y `auth.additional_redirect_urls`. En Google Cloud, el cliente OAuth debe tener registrados:
+
+- Origen JavaScript: `http://127.0.0.1:3000`.
+- Redirect URI: `http://127.0.0.1:54321/auth/v1/callback`.
+- Como usuarios de prueba, las cuentas que se usarán localmente si el cliente está en modo de prueba.
+
+La plantilla versionada es `supabase/.env.example` y no contiene secretos. La copia operativa es `supabase/.env.local`, excluida por `supabase/.gitignore`. No compartir sus valores ni incluirla en el índice de Git.
+
+1. Confirmar que la copia local está ignorada y no registrada en Git:
+
+```powershell
+git check-ignore -v -- supabase/.env.local
+git ls-files -- supabase/.env.local
+```
+
+`git check-ignore` debe mostrar la regla de exclusión y `git ls-files` no debe devolver nada. Si `.env.local` ya está registrado en el índice, detenerse: `.gitignore` no deja de rastrear archivos ya registrados.
+
+2. Crear la copia privada si todavía no existe:
+
+```powershell
+if (-not (Test-Path -LiteralPath "supabase/.env.local")) {
+  Copy-Item supabase/.env.example supabase/.env.local
+}
+```
+
+3. Editar `supabase/.env.local` y asignar:
+
+- `SUPABASE_AUTH_EXTERNAL_GOOGLE_ENABLED=true`.
+- `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID` con el ID del cliente OAuth.
+- `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET` con el secreto del cliente OAuth.
+
+La CLI 3.7.0 reconoce esos nombres como overrides de `auth.external.google`. Las variables ya definidas en la terminal tienen precedencia sobre los archivos locales. No usar variables `NEXT_PUBLIC_*` para estas credenciales.
+
+4. Validar la configuración y los archivos de entorno:
+
+```powershell
+npx.cmd supabase config validate --resolve-env
+```
+
+Este comando valida la sintaxis de `config.jsonc` y las referencias `env()`; los overrides directos `SUPABASE_AUTH_EXTERNAL_GOOGLE_*` se aplican y validan al resolver la configuración en `supabase start` (o `supabase status`). Pueden aparecer advertencias `env_unset` de otras variables opcionales no configuradas; no invalidan la comprobación si el comando termina con éxito.
+
+5. Reiniciar Supabase local para aplicar la configuración:
+
+```powershell
+npx.cmd supabase stop
+npx.cmd supabase start
+```
+
+`supabase stop` conserva los volúmenes locales. No usar `stop --no-backup`, que los elimina, ni `db reset`, que reconstruye la base de datos. No reiniciar solo el contenedor de Auth: `start` vuelve a crear los servicios con la configuración nueva.
+
+6. Con la aplicación disponible en `http://127.0.0.1:3000` (por ejemplo, mediante `npm.cmd run dev`), comprobar el servicio y abrir el flujo OAuth:
+
+```powershell
+curl.exe --fail --silent --show-error http://127.0.0.1:54321/auth/v1/health
+Start-Process "http://127.0.0.1:54321/auth/v1/authorize?provider=google"
+```
+
+El flujo de comprobación debe abrirse en una ventana privada y probarse por separado con cada cuenta de prueba. El resultado esperado es que Google redirija al callback de Supabase, que Auth registre la identidad en Supabase Studio local y que el navegador vuelva a `http://127.0.0.1:3000` sin error. Probar también la cancelación del consentimiento y verificar que no crea una sesión nueva.
+
+Estas comprobaciones validan Google ↔ Supabase Auth. No prueban las sesiones SSR de la aplicación porque su implementación sigue pendiente. La URL de retorno directa puede contener tokens: no copiarla, registrarla ni compartir capturas o archivos HAR. Al finalizar, confirmar que `supabase/.env.local` sigue ignorado y fuera del índice de Git.
 
 ## 7. Configurar la aplicación web
 
@@ -229,6 +302,7 @@ No es necesario eliminar contenedores, imágenes o volúmenes.
 
 - No utilizar datos reales de estudiantes durante el desarrollo local.
 - No incorporar archivos .env.local, secretos o configuraciones personales a Git.
+- Mantener `supabase/.env.local` fuera del índice de Git y verificar su exclusión antes de completarlo; `supabase/.env.example` es la única plantilla versionable y debe conservar valores vacíos o de ejemplo.
 - No vincular ni modificar entornos remotos sin autorización.
 - No exponer los servicios locales a Internet.
 - En Docker Desktop se observó que la API, PostgreSQL, Studio y el correo de prueba se publican en todas las interfaces IPv4 e IPv6 del host (`54321` a `54324`). Las URLs de loopback de la guía no restringen Docker. Usar una red de confianza, restringir conexiones entrantes con el firewall y detener el stack cuando no se utilice.

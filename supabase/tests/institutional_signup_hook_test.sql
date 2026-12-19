@@ -103,6 +103,9 @@ FROM (VALUES
     )
 ) AS cases(label, payload);
 
+-- Estos casos simulan eventos del hook para comprobar la regla de dominio.
+-- El proveedor se ubica en user.app_metadata.provider según el contrato documentado
+-- de Before User Created; no prueban la integración real de cada proveedor.
 SELECT is(
     auth_hooks.restrict_signup_to_institutional_email(payload),
     '{}'::jsonb,
@@ -112,15 +115,19 @@ FROM (VALUES
     (
         'accepts institutional email in Google payload',
         jsonb_build_object(
-            'provider', 'google',
-            'user', jsonb_build_object('email', 'estudiante@unmsm.edu.pe')
+            'user', jsonb_build_object(
+                'email', 'estudiante@unmsm.edu.pe',
+                'app_metadata', jsonb_build_object('provider', 'google')
+            )
         )
     ),
     (
         'accepts institutional email in email payload',
         jsonb_build_object(
-            'provider', 'email',
-            'user', jsonb_build_object('email', 'estudiante@unmsm.edu.pe')
+            'user', jsonb_build_object(
+                'email', 'estudiante@unmsm.edu.pe',
+                'app_metadata', jsonb_build_object('provider', 'email')
+            )
         )
     )
 ) AS cases(label, payload);
@@ -134,15 +141,19 @@ FROM (VALUES
     (
         'rejects personal email in Google payload',
         jsonb_build_object(
-            'provider', 'google',
-            'user', jsonb_build_object('email', 'persona@gmail.com')
+            'user', jsonb_build_object(
+                'email', 'persona@gmail.com',
+                'app_metadata', jsonb_build_object('provider', 'google')
+            )
         )
     ),
     (
         'rejects personal email in email payload',
         jsonb_build_object(
-            'provider', 'email',
-            'user', jsonb_build_object('email', 'persona@gmail.com')
+            'user', jsonb_build_object(
+                'email', 'persona@gmail.com',
+                'app_metadata', jsonb_build_object('provider', 'email')
+            )
         )
     )
 ) AS cases(label, payload);

@@ -204,7 +204,7 @@ Estas comprobaciones validan Google ↔ Supabase Auth. No prueban las sesiones S
 
 El hook Before User Created rechaza cualquier alta cuyo correo no pertenezca exactamente al dominio `unmsm.edu.pe`, sin distinguir mayúsculas. La regla se aplica cuando Supabase Auth intenta crear un usuario por Google OAuth o por un futuro flujo de alta con correo. No impide el inicio de sesión de cuentas existentes.
 
-La función se define en la migración `supabase/migrations/20261219000000_restrict_signup_to_institutional_email.sql`, dentro del esquema privado `auth_hooks`, y solo `supabase_auth_admin` puede ejecutarla. El hook se activa en `supabase/config.jsonc`.
+La función se define en la migración `supabase/migrations/20261219000000_restrict_signup_to_institutional_email.sql`, dentro del esquema privado `auth_hooks`. Supabase Auth la ejecuta con el rol `supabase_auth_admin`; `PUBLIC`, `anon`, `authenticated` y `service_role` no tienen `USAGE` sobre el esquema ni `EXECUTE` sobre la función. El hook se activa en `supabase/config.jsonc`.
 
 El hook controla la creación de cuentas, no la autorización ni cada inicio de sesión. No revalida usuarios existentes al refrescar sesiones o cambiar correo, y no intercepta escrituras SQL directas. La confirmación de correo está activada y el alta por correo queda sujeta al hook y a la confirmación del buzón. La autorización sobre datos del marketplace seguirá dependiendo de permisos y RLS.
 
@@ -319,6 +319,47 @@ try {
 El resultado debe ser `True`. En Studio, el conteo de `auth.users` debe seguir igual y la identidad de Google debe apuntar al mismo UUID. La verificación puede añadir una identidad de correo bajo ese UUID: lo exigible es que no cree otro usuario. No eliminar identidades ni sesiones para limpiar la prueba.
 
 Para comprobar que el hook institucional sigue activo, se puede hacer un intento separado con `create_user: true` y un correo ficticio ajeno al dominio. Debe fallar sin crear usuario, identidad ni sesión. No usar un correo real ajeno ni borrar cuentas existentes.
+
+#### Validar el recorrido inverso OTP → Google
+
+Este recorrido comprueba que una cuenta creada primero por OTP conserva su UUID cuando después inicia sesión con Google con el mismo correo. Requiere una cuenta institucional de prueba que todavía no exista en Supabase local y que esté autorizada como usuario de prueba en el cliente OAuth. No eliminar cuentas existentes sin autorización expresa.
+
+1. Con Mailpit como transporte y el stack en ejecución, solicitar el alta por OTP con `create_user: true`:
+
+```powershell
+$authUrl = 'http://127.0.0.1:54321/auth/v1'
+$headers = @{ apikey = (Read-Host 'Clave publicable de Supabase local') }
+$email = Read-Host 'Correo institucional de prueba'
+
+Invoke-RestMethod -Method Post -Uri "$authUrl/otp" -Headers $headers `
+  -ContentType 'application/json' `
+  -Body (@{ email = $email; create_user = $true } | ConvertTo-Json -Compress) |
+  Out-Null
+```
+
+2. Abrir `http://127.0.0.1:54324`, verificar el código de 6 dígitos y conservar el UUID sin imprimirlo:
+
+```powershell
+$otp = Read-Host 'Código OTP recibido' -AsSecureString
+$token = [pscredential]::new('otp', $otp).GetNetworkCredential().Password
+try {
+  $result = Invoke-RestMethod -Method Post -Uri "$authUrl/verify" -Headers $headers `
+    -ContentType 'application/json' `
+    -Body (@{ email = $email; token = $token; type = 'email' } | ConvertTo-Json -Compress)
+
+  $otpUserId = $result.user.id
+} finally {
+  Remove-Variable otp, token, result -ErrorAction SilentlyContinue
+}
+```
+
+3. Con el mismo correo, abrir el flujo de Google en una ventana privada y completar el consentimiento:
+
+```powershell
+Start-Process "http://127.0.0.1:54321/auth/v1/authorize?provider=google"
+```
+
+4. En Supabase Studio local, comprobar que existe un único usuario para ese correo, que su UUID coincide con `$otpUserId` y que tiene dos identidades: correo y Google. El inicio de sesión con Google no debe crear otro usuario. No copiar ni compartir correos, UUID, códigos, tokens ni capturas de sesión.
 
 #### Validar con Resend
 

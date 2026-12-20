@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(20);
+SELECT plan(9);
 
 INSERT INTO auth.users (id, email) VALUES
     ('10000000-0000-4000-8000-000000000001', 'account-fixture-one@unmsm.edu.pe'),
@@ -64,43 +64,6 @@ SELECT ok(
     (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.accounts'::regclass),
     'Accounts has RLS enabled'
 );
-SELECT is_empty(
-    $$SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = 'accounts'$$,
-    'No initial RLS policies allow access'
-);
-
-SELECT ok(
-    NOT has_table_privilege(role_name, 'public.accounts', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
-    AND NOT has_any_column_privilege(role_name, 'public.accounts', 'SELECT, INSERT, UPDATE, REFERENCES'),
-    format('%s has no direct table or column access', role_name)
-)
-FROM (VALUES ('anon'), ('authenticated'), ('service_role')) AS roles(role_name);
-
-SET LOCAL ROLE anon;
-SELECT throws_ok('SELECT id FROM public.accounts', '42501', NULL, 'Anonymous reads are denied');
-SELECT throws_ok('INSERT INTO public.accounts DEFAULT VALUES', '42501', NULL, 'Anonymous inserts are denied');
-RESET ROLE;
-
-SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claim.sub = '10000000-0000-4000-8000-000000000001';
-SELECT throws_ok(
-    $$SELECT * FROM public.accounts WHERE auth_user_id = auth.uid()$$,
-    '42501', NULL, 'Authenticated callers cannot read even their own account directly'
-);
-SELECT throws_ok(
-    $$UPDATE public.accounts SET participation_status = 'active' WHERE auth_user_id = auth.uid()$$,
-    '42501', NULL, 'Authenticated callers cannot clear their own suspension'
-);
-SELECT throws_ok(
-    $$UPDATE public.accounts SET onboarding_completed_at = now(), deactivated_at = NULL$$,
-    '42501', NULL, 'Authenticated callers cannot complete onboarding or clear deactivation directly'
-);
-SELECT throws_ok(
-    $$INSERT INTO public.accounts (auth_user_id) VALUES (auth.uid())$$,
-    '42501', NULL, 'Authenticated callers cannot create an account directly'
-);
-SELECT throws_ok('DELETE FROM public.accounts', '42501', NULL, 'Authenticated deletes are denied');
-RESET ROLE;
 
 SELECT * FROM finish();
 

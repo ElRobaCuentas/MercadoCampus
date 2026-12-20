@@ -66,7 +66,7 @@ El procedimiento y sus precauciones se detallan en la [guía de configuración l
 
 El proveedor `google` está declarado en `supabase/config.jsonc` con `enabled: false` y `skip_nonce_check: false`. No se versionan credenciales: cada desarrollador copia `supabase/.env.example` a `supabase/.env.local`, completa `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID` y `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET`, y cambia `SUPABASE_AUTH_EXTERNAL_GOOGLE_ENABLED` a `true`. La CLI 3.7.0 aplica esos nombres como overrides de `auth.external.google`.
 
-Las redirecciones locales usan HTTP: `site_url` y `additional_redirect_urls` contienen `http://127.0.0.1:3000`. En Google Cloud, el origen JavaScript debe ser `http://127.0.0.1:3000` y la Redirect URI `http://127.0.0.1:54321/auth/v1/callback`.
+Las redirecciones locales usan HTTP: `site_url` es `http://127.0.0.1:3000` y `additional_redirect_urls` incluye `http://127.0.0.1:3000/auth/callback`. En Google Cloud, el origen JavaScript debe ser `http://127.0.0.1:3000` y la Redirect URI `http://127.0.0.1:54321/auth/v1/callback`. Mantener Google como único proveedor OAuth habilitado mientras la autorización identifique `amr=oauth` con esta configuración.
 
 Una vez completado `supabase/.env.local`, ejecutar desde la raíz:
 
@@ -96,6 +96,8 @@ La tabla tiene RLS habilitada. La política `accounts_select_own` permite a `aut
 Mailpit es el transporte de correo predeterminado (`local_smtp.enabled: true`, interfaz en `http://127.0.0.1:54324`). La configuración versionada mantiene `auth.email.smtp.enabled` en `false`, con Resend declarado como SMTP externo en `smtp.resend.com:465`; solo se activa explícitamente mediante variables privadas. La configuración de credenciales y el procedimiento de prueba se describen en la [guía de configuración local](../docs/engineering/local-setup.md#enviar-otp-con-mailpit-o-resend).
 
 Las plantillas `magic_link` y `confirmation` usan `templates/email-otp.html`, que muestra `{{ .Token }}` y no incluye enlaces de autenticación. La confirmación de correo está habilitada. La entrega real con Resend utiliza un remitente de prueba con restricciones de destinatarios; el dominio de envío definitivo está pendiente.
+
+GoTrue aplica seis dígitos, 600 segundos de vigencia y 60 segundos de intervalo mínimo. Las plantillas locales de `recovery` y `email_change` muestran un aviso sin entregar enlaces ni códigos: GoTrue puede etiquetar como `otp` ciertas verificaciones por enlace, por lo que `amr` no basta para distinguirlas. Estos endpoints nativos no se eliminan y sus solicitudes pueden consumir cuota de correo. El botón «Cambiar correo» del formulario OTP solo cambia el destinatario del intento, no el correo de una cuenta.
 
 ## Servicios locales
 
@@ -136,7 +138,7 @@ La reconstrucción local mediante `npx.cmd supabase db reset` se validó el 17/1
 
 Solo existe el modelo mínimo de cuentas y sus permisos de lectura propia; los demás módulos del marketplace siguen pendientes. `seed.sql` no contiene datos funcionales.
 
-La configuración local de Auth usa `http://127.0.0.1:3000` en `site_url` y `additional_redirect_urls`. Google OAuth se activa mediante `supabase/.env.local`; Mailpit es el transporte predeterminado y Resend solo se habilita explícitamente. Google OAuth está en modo Testing y no existe infraestructura remota configurada. Hay bases SSR y de autorización; los flujos completos de autenticación, perfiles y revocación permanecen pendientes.
+Google OAuth se activa mediante `supabase/.env.local`; Mailpit es el transporte predeterminado y Resend solo se habilita explícitamente. Google OAuth está en modo Testing. G1-03 implementa la integración web local; los perfiles y la revocación quedan fuera de esta entrega.
 
 ## Documentación relacionada
 

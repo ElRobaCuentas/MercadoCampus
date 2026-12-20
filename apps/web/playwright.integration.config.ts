@@ -5,6 +5,7 @@ const fixtureUrl = 'http://127.0.0.1:3101'
 
 export default defineConfig({
   testDir: './tests/integration',
+  testIgnore: '**/authentication.spec.ts',
   outputDir: './test-results/integration',
   forbidOnly: !!process.env.CI,
   reporter: 'list',

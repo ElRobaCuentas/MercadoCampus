@@ -139,7 +139,7 @@ El modelo mínimo `accounts` y sus permisos se incorporaron después de esa reco
 
 El proveedor `google` se declara en `supabase/config.jsonc` con `enabled: false` y `skip_nonce_check: false`. Conservar `skip_nonce_check` en `false`: el flujo web previsto usa redirección OAuth y no requiere omitir la comprobación de nonce.
 
-La configuración versionada usa `http://127.0.0.1:3000` en `auth.site_url` y `auth.additional_redirect_urls`. En Google Cloud, el cliente OAuth debe tener registrados:
+La configuración versionada usa `http://127.0.0.1:3000` en `auth.site_url` e incluye `http://127.0.0.1:3000/auth/callback` en `auth.additional_redirect_urls`. En Google Cloud, el cliente OAuth debe tener registrados:
 
 - Origen JavaScript: `http://127.0.0.1:3000`.
 - Redirect URI: `http://127.0.0.1:54321/auth/v1/callback`.
@@ -259,7 +259,7 @@ La aceptación de una nueva alta institucional se comprueba en las pruebas pgTAP
 
 ### Enviar OTP con Mailpit o Resend
 
-`auth.email.enable_confirmations` está en `true`. Los códigos OTP tienen 6 dígitos y caducan a los 3600 segundos. Las plantillas `magic_link` y `confirmation` usan `supabase/templates/email-otp.html`, que muestra `{{ .Token }}` y no incluye enlaces de autenticación. `recovery`, `invite` y los demás flujos conservan sus plantillas predeterminadas.
+`auth.email.enable_confirmations` está en `true`. Los códigos OTP tienen 6 dígitos, caducan a los 600 segundos y admiten un reenvío cada 60 segundos (`auth.email.max_frequency`). Las plantillas `magic_link` y `confirmation` usan `supabase/templates/email-otp.html`, que muestra `{{ .Token }}` y no incluye enlaces de autenticación. `recovery` y `email_change` usan `supabase/templates/email-action-unavailable.html`, que no entrega códigos ni enlaces porque `amr=otp` puede corresponder a verificaciones por enlace. Los endpoints nativos de esos flujos siguen disponibles y sus solicitudes pueden consumir la cuota de correo.
 
 Mailpit sigue siendo el transporte predeterminado. `auth.email.smtp.enabled` está en `false`; el bloque SMTP apunta a `smtp.resend.com` en el puerto 465 para habilitarlo solo durante una prueba manual. La cuenta de Resend usa el remitente de prueba `onboarding@resend.dev`. Ese remitente solo entrega al correo propietario de la cuenta de Resend: antes de intentar una entrega real, confirmar en privado que coincide con el correo del usuario institucional existente. Si no coincide, Resend rechaza el envío a ese destinatario y la prueba real queda bloqueada; no comprar dominios ni modificar la cuenta de Resend para evitarlo.
 
@@ -405,6 +405,7 @@ Editar apps/web/.env.local con los valores del entorno local:
 
 - NEXT_PUBLIC_SUPABASE_URL: URL de la API local.
 - NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: clave publicable del entorno local.
+- APP_ORIGIN: origen canónico de la aplicación; la plantilla incluye `http://127.0.0.1:3000`. Se usa para construir el retorno OAuth. En producción es obligatorio y debe ser un origen HTTPS; fuera de producción, si se omite o está vacío, se usa el origen local de loopback.
 
 Obtener estos valores mediante supabase status.
 
@@ -440,12 +441,14 @@ npm.cmd run test:db
 npm.cmd run build
 npm.cmd run test:e2e
 npm.cmd run test:integration
+npm.cmd run test:auth
 ```
 
 - `typecheck` genera los tipos de Next.js antes de ejecutar TypeScript; no requiere una compilación previa.
 - `test:db` requiere Supabase local en ejecución.
 - `test:e2e` requiere Chromium y la compilación de `build`; Playwright inicia su propio servidor en el puerto 3100 y comprueba la portada y el CSS computado de Tailwind.
-- `test:integration` requiere Chromium, Docker y Supabase local activos, migraciones aplicadas, Mailpit local y el puerto 3101 libre. No requiere `.env.local` de la aplicación ni una compilación previa. Consulta la CLI sin imprimir credenciales y exige la API `http://127.0.0.1:54321`; la aplicación de prueba separada escucha en `127.0.0.1:3101` y no incorpora sus rutas al build de producción.
+- `test:integration` requiere Chromium, Docker y Supabase local activos, migraciones aplicadas, Mailpit local y el puerto 3101 libre. No requiere `.env.local` de la aplicación ni una compilación previa. Consulta la CLI sin imprimir credenciales y exige la API `http://127.0.0.1:54321`; la aplicación de prueba separada escucha en `127.0.0.1:3101` y no incorpora sus rutas al build de producción. Excluye la suite de autenticación.
+- `test:auth` requiere Chromium, Docker, Supabase local activo y Mailpit local, con el puerto 3102 libre. No requiere `.env.local` ni compilación previa. Playwright inicia la aplicación real en `127.0.0.1:3102` con `APP_ORIGIN` explícito y ejecuta la suite de autenticación, que respeta el intervalo real de reenvío de 60 segundos.
 
 ### Integración local de G1-01
 
@@ -455,7 +458,11 @@ Las cuentas ficticias se preparan con SQL privilegiado solo para los fixtures; l
 
 Se comprueban estados de cuenta, acceso cruzado bajo RLS, aviso por URL directa y navegación pública. Para provocar una renovación real sin cambiar la configuración global, se envejece el vencimiento almacenado en una copia de la cookie de prueba; se verifica que el proxy propaga la sesión renovada al servidor y al cliente. Al finalizar, el arnés elimina solo las cuentas, identidades y mensajes de la corrida y el archivo temporal, y comprueba la limpieza. Si una ejecución se interrumpe o falla la limpieza, revisar sus fixtures antes de repetir; no ejecutar un reset ni borrar datos ajenos.
 
-En 05/06 se reportaron 12/12 escenarios funcionales, 2/2 pruebas de integración, 35/35 unitarias y 69/69 pgTAP, además de lint y typecheck aprobados. Es evidencia de esa ejecución local, no de CI ni de una nueva ejecución al leer esta guía. La fuente institucional definitiva sigue pendiente de G1-03/G1-05.
+En 05/06 se reportaron 12/12 escenarios funcionales, 2/2 pruebas de integración, 35/35 unitarias y 69/69 pgTAP, además de lint y typecheck aprobados. Es evidencia de esa ejecución local, no de CI ni de una nueva ejecución al leer esta guía. G1-03 incorporó después el acceso web con Google y OTP y la evidencia nativa de Supabase Auth; la fuente institucional definitiva sigue pendiente de G1-05.
+
+### Integración local de G1-03
+
+`npm.cmd run test:auth` recorre `/acceso` y `/acceso/verificar` contra la aplicación real en el puerto 3102, captura los OTP desde Mailpit y comprueba el rechazo de dominio, el código inválido, el reenvío, la sesión SSR renovada y la navegación del callback. Usa correos ficticios con el dominio institucional y elimina únicamente sus propios fixtures. Puede ejecutarse después de `test:integration`: cada suite usa un puerto y correos distintos.
 
 **Evidencia del cierre local de E0:** en Windows con Node 24.24.0, npm 11.21.3 y Docker Desktop pasaron la instalación estricta, lint, typecheck, las seis pruebas Vitest, el build y ambos smoke de Playwright. El reset local aplicó el seed, dejó cero migraciones y pasó las cuatro aserciones de pgTAP. `npm audit` no reportó avisos para el lockfile en esa ejecución. La reproducción independiente y la primera ejecución de CI en Ubuntu siguen pendientes.
 

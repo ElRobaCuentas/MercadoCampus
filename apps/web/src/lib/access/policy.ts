@@ -55,7 +55,7 @@ export function decideOperation(resolution: AccessResolution, operation: AccessO
 type Entry = Exclude<AccessView['entry'], null>
 
 // Solo se agregan destinos aquí una vez que la ruta correspondiente existe.
-const availableEntries: readonly Entry[] = ['/cuenta/suspendida']
+const availableEntries: readonly Entry[] = ['/acceso', '/cuenta/suspendida']
 
 export function getAccessRedirect(
   access: AccessView,

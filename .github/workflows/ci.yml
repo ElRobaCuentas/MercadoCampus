@@ -94,6 +94,9 @@ jobs:
       - name: Web–Supabase integration
         run: npm run test:integration
 
+      - name: Authentication integration
+        run: npm run test:auth
+
       - name: Stop local Supabase
         if: always()
         run: npm exec -- supabase stop

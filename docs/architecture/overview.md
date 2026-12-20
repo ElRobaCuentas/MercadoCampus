@@ -90,7 +90,7 @@ Supabase Auth proporciona la infraestructura de identidad y sesiones. En el ento
 
 G1-01 incorpora el proxy de Next.js para renovación y propagación de cookies, el cliente de servidor sin caché compartida, el resolvedor de acceso y guardas por operación. El resolvedor verifica la identidad con `getUser()` y consulta las tres columnas permitidas de la cuenta propia bajo RLS. Una sesión válida no acredita elegibilidad institucional: sin lector de evidencia confiable se deniega el acceso al marketplace. El hook de alta tampoco constituye una autorización institucional completa.
 
-La fuente definitiva de evidencia institucional corresponde a G1-03/G1-05. El lector ficticio se usa exclusivamente en el arnés de pruebas. Los flujos completos de Google y OTP en la aplicación, registro, perfiles, revocación y administración permanecen pendientes. El aviso mínimo de suspensión puede renderizar HTTP 200 ante indisponibilidad técnica, aunque la guarda distingue el resultado técnico 503.
+G1-03 incorpora el acceso web con Google OAuth y OTP por correo, con callback PKCE y sesiones SSR. El resolvedor lee la evidencia institucional nativa desde Supabase Auth: exige correo institucional vigente, método de sesión admitido y, en Google, identidad vinculada con dominio de Workspace (`hd`) verificado. Las sesiones por contraseña no habilitan el marketplace. La fuente definitiva de elegibilidad institucional corresponde a G1-05; el lector ficticio se usa exclusivamente en el arnés de pruebas. El registro, los perfiles, la revocación y la administración permanecen pendientes. El aviso mínimo de suspensión puede renderizar HTTP 200 ante indisponibilidad técnica, aunque la guarda distingue el resultado técnico 503.
 
 El [contrato de acceso para José](../../apps/web/README.md#contrato-de-acceso-para-josé) detalla rutas, estados y responsabilidades de integración.
 
@@ -167,12 +167,12 @@ Estado de trabajo de G1-01, previo a integración:
 | GitHub Actions | Configurado, pendiente de ejecución remota. |
 | Esquema de datos del marketplace | Modelo mínimo de cuentas y RLS de lectura propia implementados; demás módulos pendientes. |
 | Autenticación institucional — viabilidad técnica | Validada localmente el 19/12/2026: Google OAuth, OTP con Mailpit y Resend, restricción de alta e identidad única. Ver [registro E0-04](../planning/e0-04-institutional-viability.md). |
-| Autenticación institucional — implementación funcional | Bases de sesión y autorización implementadas; flujos completos y fuente definitiva de elegibilidad pendientes. |
+| Autenticación institucional — implementación funcional | Acceso web con Google OAuth y OTP por correo, callback PKCE y sesiones SSR implementados en G1-03 y validados localmente; evidencia nativa de Supabase Auth integrada al resolvedor. Elegibilidad institucional definitiva y perfiles pendientes de G1-05. |
 | Módulos funcionales | Pendientes. |
 | Back-office administrativo | Pendiente. |
 | Infraestructura de producción | Pendiente. |
 
-La viabilidad técnica validada de E0-04 no implica que la autenticación institucional esté funcionalmente implementada en la aplicación. La existencia de una infraestructura operativa tampoco implica que las funcionalidades del producto estén implementadas o validadas.
+La viabilidad técnica validada de E0-04 no implica por sí sola que la autenticación institucional esté funcionalmente implementada. G1-03 incorpora el acceso web y la verificación nativa de identidad institucional para Google y OTP; la elegibilidad institucional definitiva corresponde a G1-05. La existencia de una infraestructura operativa tampoco implica que las demás funcionalidades del producto estén implementadas o validadas.
 
 ## 12. Evolución de la arquitectura
 

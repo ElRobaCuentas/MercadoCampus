@@ -16,13 +16,16 @@ No introducir funcionalidades fuera del alcance aprobado.
 ## 2. Fuentes de autoridad
 
 - Notion: Constitución, negocio, especificación, arquitectura y planificación.
-- Excalidraw v37: diseño vigente del producto.
+- docs/design/v37.excalidraw: diseño vigente del producto.
 - GitHub Issues: tareas concretas y criterios de aceptación.
 - Código y migraciones: implementación vigente.
 - docs/: documentación técnica y decisiones arquitectónicas.
 - Engram: memoria auxiliar, no fuente oficial de decisiones.
 
 Consultar las fuentes pertinentes antes de implementar.
+Para interfaces, navegación, recorridos de usuario o comportamientos
+visuales, consultar docs/design/v37.excalidraw y contrastarlo con las
+decisiones funcionales vigentes de Notion.
 
 Si existen contradicciones importantes, comunicarlas y resolverlas
 con el desarrollador antes de modificar las decisiones afectadas.

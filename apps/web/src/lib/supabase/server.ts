@@ -13,6 +13,9 @@ export async function createClient() {
     url.href,
     key,
     {
+      global: {
+        fetch: (input, init) => fetch(input, { ...init, cache: 'no-store' }),
+      },
       cookies: {
         getAll() {
           return cookieStore.getAll()
@@ -23,7 +26,7 @@ export async function createClient() {
               cookieStore.set(name, value, options)
             )
           } catch {
-            // Los Server Components no pueden escribir cookies. El refresco queda pendiente.
+            // El proxy renueva y propaga las cookies antes de renderizar Server Components.
           }
         },
       },

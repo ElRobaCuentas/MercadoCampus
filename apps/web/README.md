@@ -57,9 +57,11 @@ La configuración local de Supabase se establece en `.env.local`, utilizando `.e
 
 No incorporar credenciales privadas ni archivos de configuración local al repositorio.
 
+`APP_ORIGIN` identifica el origen canónico que se usa para el retorno OAuth. Debe coincidir con el origen desde el que se abre `/acceso` y con el callback permitido en Supabase. En producción es obligatorio y debe ser un origen HTTPS; fuera de producción, si se omite o está vacío, se usa `http://127.0.0.1:3000`.
+
 ## Estado
 
-G1-01 incorpora el modelo mínimo de cuenta, renovación de sesión, resolución y guardas de acceso y un aviso mínimo de suspensión. Los flujos completos de autenticación y registro, el catálogo y las demás funcionalidades del marketplace siguen pendientes. La fuente definitiva de elegibilidad institucional corresponde a G1-03/G1-05; la evidencia ficticia se utiliza solo en el arnés de pruebas. Sin evidencia confiable, el resolvedor deniega el acceso al marketplace.
+G1-01 incorpora el modelo mínimo de cuenta, la renovación de sesión, las guardas de acceso y el aviso de suspensión. G1-03 conecta Google institucional y OTP con ese resolvedor. La evidencia se comprueba contra Supabase Auth en cada resolución de acceso; las sesiones por contraseña no habilitan el marketplace. El registro, el catálogo y la reactivación siguen pendientes.
 
 En 05/06 se reportaron 12/12 escenarios funcionales, 2/2 integraciones, 35/35 unitarias y 69/69 pgTAP, además de lint y typecheck aprobados. La [guía local](../../docs/engineering/local-setup.md#integración-local-de-g1-01) describe requisitos, alcance y limpieza del arnés.
 
@@ -70,7 +72,7 @@ Referencia técnica del [contrato aprobado G1-01 en Notion](https://app.notion.c
 | Ruta | Estado actual y entrega |
 |---|---|
 | `/` | Implementada como portada provisional; landing completa en G1-02. |
-| `/acceso`, `/acceso/verificar`, `/auth/callback` | Reservadas para G1-03; callback OAuth como Route Handler. |
+| `/acceso`, `/acceso/verificar`, `/auth/callback` | Implementadas en G1-03; callback OAuth como Route Handler. |
 | `/registro` | Reservada para G1-05. |
 | `/inicio` | Reservada para navegación privada G1-06. |
 | `/terminos`, `/privacidad`, `/ayuda` | Destinos públicos reservados para G1-04. |
@@ -93,6 +95,11 @@ La restricción solo bloquea crear o publicar nuevas ofertas, incluidos borrador
 Juan mantiene el resolvedor y `authorizeAccess()` del lado servidor: comprueba sesión, cuenta, evidencia y operación; PostgreSQL aplica RLS. José consume la vista mínima para navegación y presentación, sin tratarla como credencial ni confiar en ocultar botones como control de acceso. Ante errores técnicos no se debe inventar un estado. La guarda distingue 401 sin sesión, 403 sin permiso y 503 ante error técnico; el aviso de indisponibilidad de la página de suspensión puede renderizar HTTP 200.
 
 `entry` indica el destino acordado, no garantiza que ya exista. Usar la navegación acordada con Juan y no redirigir a rutas ausentes ni crear bucles o retornos externos. Consultar `docs/design/v37.excalidraw` y las decisiones funcionales vigentes antes de implementar interfaz, navegación o recorridos. La página suspendida no debe cargar el catálogo detrás del aviso.
+
+## Validar autenticación local
+
+- **OTP automatizado:** con Supabase local y Mailpit activos y con cuota de correo disponible, ejecutar `npm exec --workspace=web -- playwright test --config=playwright.auth.config.ts`. La prueba usa la aplicación real en el puerto 3102 y espera el intervalo nativo de reenvío.
+- **Google y alternancia manual:** habilitar Google con la [configuración local de Supabase](../../supabase/README.md#google-oauth-local), conservar Mailpit y ejecutar `npm run dev`. Abrir `http://127.0.0.1:3000/acceso` en un contexto sin sesión. Completar Google con una cuenta institucional de prueba y comprobar que la app reconoce la identidad. Usar otro contexto sin sesión para entrar por OTP con el mismo correo; leer el código solo en Mailpit. Confirmar localmente que ambas sesiones corresponden al mismo `auth.users.id` y que los métodos son `oauth` y `otp`. En un contexto limpio, comprobar también la cancelación real y el rechazo de una cuenta ajena al dominio si está autorizada en la audiencia de Testing. No copiar identificadores, correos, códigos ni tokens a la evidencia compartida.
 
 ## Documentación relacionada
 

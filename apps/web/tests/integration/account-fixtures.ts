@@ -48,6 +48,15 @@ export async function clearFixtureMessages(emails: string[]) {
   for (const email of emails) expect(await fixtureMessages(email)).toHaveLength(0)
 }
 
+export async function fixtureCode(email: string, count: number) {
+  await expect.poll(async () => (await fixtureMessages(email)).length).toBe(count)
+  const [message] = await fixtureMessages(email)
+  const { HTML, Text } = await (await mail(`/api/v1/message/${encodeURIComponent(message.ID)}`)).json() as { HTML: string; Text: string }
+  const token = HTML?.match(/>\s*(\d{6})\s*<\//)?.[1] ?? Text?.match(/\b\d{6}\b/)?.[0]
+  if (!token) throw new Error('Mailpit no devolvió un código OTP de la plantilla')
+  return token
+}
+
 export async function signInFixture(email: string, env: ReturnType<typeof localSupabaseEnv>) {
   const jar = new Map<string, string>()
   const url = env.NEXT_PUBLIC_SUPABASE_URL
@@ -65,11 +74,7 @@ export async function signInFixture(email: string, env: ReturnType<typeof localS
   })
   const sent = await client.auth.signInWithOtp({ email })
   if (sent.error) throw new Error(`Falló el envío OTP local: ${sent.error.code}`)
-  await expect.poll(async () => (await fixtureMessages(email)).length).toBe(1)
-  const [message] = await fixtureMessages(email)
-  const { HTML, Text } = await (await mail(`/api/v1/message/${encodeURIComponent(message.ID)}`)).json() as { HTML: string; Text: string }
-  const token = HTML?.match(/>\s*(\d{6})\s*<\//)?.[1] ?? Text?.match(/\b\d{6}\b/)?.[0]
-  if (!token) throw new Error('Mailpit no devolvió un código OTP de la plantilla')
+  const token = await fixtureCode(email, 1)
   const { data, error } = await client.auth.verifyOtp({ type: 'email', email, token })
   if (error || !data.session || !data.user || data.user.email !== email || !data.user.email_confirmed_at) {
     throw new Error(`Falló la verificación OTP local: ${error?.code ?? 'sesión ausente'}`)

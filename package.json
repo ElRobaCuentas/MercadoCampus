@@ -20,7 +20,8 @@
     "test:watch": "npm run test:watch --workspace=web",
     "test:db": "supabase test db",
     "test:e2e": "npm run test:e2e --workspace=web",
-    "test:integration": "npm run test:integration --workspace=web"
+    "test:integration": "npm run test:integration --workspace=web",
+    "test:auth": "npm run test:auth --workspace=web"
   },
   "devDependencies": {
     "supabase": "3.7.0"

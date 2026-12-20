@@ -3,6 +3,7 @@ import 'server-only'
 import { isAuthSessionMissingError, type AuthError, type User } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import type { AccessViewResult } from './contract'
+import { readInstitutionalEvidence } from './institutional-evidence'
 import { classifyAccount, decideOperation, parseAccountState, type AccessOperation, type AccessResolution } from './policy'
 
 const accountColumns = 'onboarding_completed_at,participation_status,deactivated_at'
@@ -43,9 +44,11 @@ export async function resolveAccess(readEvidence?: ReadInstitutionalEvidence): P
   }
 
   let eligibility: 'confirmed' | 'unavailable' = 'unavailable'
-  if (account?.participation_status !== 'suspended' && readEvidence && user.email) {
+  if (account?.participation_status !== 'suspended' && user.email) {
     try {
-      const evidence = await readEvidence(user.id)
+      const evidence = readEvidence
+        ? await readEvidence(user.id)
+        : await readInstitutionalEvidence(supabase.auth, user)
       if (evidence?.userId === user.id && evidence.email === user.email) eligibility = 'confirmed'
     } catch {
       return { ok: false, reason: 'evidence_unavailable' }

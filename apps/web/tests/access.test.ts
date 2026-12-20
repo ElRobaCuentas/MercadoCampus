@@ -4,10 +4,10 @@ import type { AccessView } from '@/lib/access/contract'
 import { classifyAccount, decideOperation, getAccessRedirect, getSafeReturnPath } from '@/lib/access/policy'
 import { authorizeAccess, getAccessView, resolveAccess } from '@/lib/access/server'
 
-const { getUser, from, select, maybeSingle } = vi.hoisted(() => ({
-  getUser: vi.fn(), from: vi.fn(), select: vi.fn(), maybeSingle: vi.fn(),
+const { getUser, getClaims, from, select, maybeSingle } = vi.hoisted(() => ({
+  getUser: vi.fn(), getClaims: vi.fn(), from: vi.fn(), select: vi.fn(), maybeSingle: vi.fn(),
 }))
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser }, from }) }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser, getClaims }, from }) }))
 
 const timestamp = '2026-12-20T00:00:00Z'
 const active = { participation_status: 'active', onboarding_completed_at: timestamp, deactivated_at: null } as const
@@ -18,6 +18,7 @@ const identity = { id: 'user-one', email: 'fixture@unmsm.edu.pe' }
 beforeEach(() => {
   vi.resetAllMocks()
   getUser.mockResolvedValue({ data: { user: identity }, error: null })
+  getClaims.mockResolvedValue({ data: null, error: null })
   from.mockReturnValue({ select })
   select.mockReturnValue({ maybeSingle })
   maybeSingle.mockResolvedValue({ data: active, error: null })
@@ -147,6 +148,47 @@ describe('access decisions with fictional institutional evidence', () => {
   })
 })
 
+describe('native institutional evidence', () => {
+  const claims = { sub: identity.id, email: identity.email, session_id: 'test-session' }
+  const google = { user_id: identity.id, provider: 'google', identity_data: {
+    email: identity.email, email_verified: true, custom_claims: { hd: 'unmsm.edu.pe' },
+  } }
+
+  beforeEach(() => {
+    getUser.mockResolvedValue({ data: { user: { ...identity, email_confirmed_at: timestamp, identities: [google] } }, error: null })
+  })
+
+  it.each(['otp', 'oauth'])('authorizes an eligible active account with %s', async (method) => {
+    getClaims.mockResolvedValue({ data: { claims: { ...claims, amr: [{ method }] } }, error: null })
+    expect(await authorizeAccess('marketplace')).toMatchObject({ ok: true })
+  })
+
+  it.each([
+    { ...claims, amr: [{ method: 'password' }] },
+    { ...claims, amr: [{ method: 'recovery' }] },
+    { ...claims, amr: [{ method: 'otp' }, { method: 'password' }] },
+    { ...claims, sub: 'another-user', amr: [{ method: 'otp' }] },
+    { ...claims, email: 'old@unmsm.edu.pe', amr: [{ method: 'otp' }] },
+  ])('denies an unsupported or mismatched session', async (sessionClaims) => {
+    getClaims.mockResolvedValue({ data: { claims: sessionClaims }, error: null })
+    expect(await authorizeAccess('marketplace')).toMatchObject({ ok: false, status: 403 })
+  })
+
+  it('denies Google without Workspace evidence on the linked identity, even if present in user metadata', async () => {
+    getUser.mockResolvedValue({ data: { user: { ...identity, email_confirmed_at: timestamp,
+      identities: [{ ...google, identity_data: { ...google.identity_data, custom_claims: {} } }],
+      user_metadata: { custom_claims: { hd: 'unmsm.edu.pe' } },
+    } }, error: null })
+    getClaims.mockResolvedValue({ data: { claims: { ...claims, amr: [{ method: 'oauth' }] } }, error: null })
+    expect(await authorizeAccess('marketplace')).toMatchObject({ ok: false, status: 403 })
+  })
+
+  it('preserves technical failure when claims cannot be verified', async () => {
+    getClaims.mockResolvedValue({ data: null, error: new AuthApiError('unavailable', 503, undefined) })
+    expect(await authorizeAccess('marketplace')).toMatchObject({ ok: false, status: 503 })
+  })
+})
+
 describe('internal navigation', () => {
   const marketplace: AccessView = { kind: 'marketplace', entry: '/inicio', canCreateOrPublishNewOffer: true }
   const suspension: AccessView = { kind: 'suspended', entry: '/cuenta/suspendida' }
@@ -154,7 +196,7 @@ describe('internal navigation', () => {
   it('uses only existing destinations and avoids loops', () => {
     expect(getAccessRedirect(suspension, '/inicio')).toBe('/cuenta/suspendida')
     expect(getAccessRedirect(suspension, '/cuenta/suspendida')).toBeNull()
-    expect(getAccessRedirect({ kind: 'anonymous', entry: '/acceso' }, '/inicio')).toBeNull()
+    expect(getAccessRedirect({ kind: 'anonymous', entry: '/acceso' }, '/inicio')).toBe('/acceso')
     expect(getSafeReturnPath('/inicio', marketplace, '/acceso')).toBeNull()
     expect(getSafeReturnPath('/inicio', marketplace, '/acceso', ['/inicio'])).toBe('/inicio')
     expect(getSafeReturnPath('/inicio', suspension, '/acceso', ['/inicio'])).toBeNull()

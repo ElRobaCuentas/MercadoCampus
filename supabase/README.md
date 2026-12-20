@@ -12,10 +12,14 @@ PostgreSQL constituye la fuente de verdad de los datos del sistema.
 supabase/
 ├── migrations/
 │   ├── .gitkeep
-│   └── 20261219000000_restrict_signup_to_institutional_email.sql
+│   ├── 20261219000000_restrict_signup_to_institutional_email.sql
+│   ├── 20261220020000_create_accounts.sql
+│   └── 20261220030000_allow_account_status_read.sql
 ├── templates/
 │   └── email-otp.html
 ├── tests/
+│   ├── accounts_rls_test.sql
+│   ├── accounts_test.sql
 │   ├── bootstrap_test.sql
 │   └── institutional_signup_hook_test.sql
 ├── .env.example
@@ -25,9 +29,9 @@ supabase/
 └── README.md
 ```
 
-`migrations/` contiene la migración del hook de restricción del dominio institucional descrita más adelante. `seed.sql` está codificado en UTF-8 y no incluye datos funcionales. En `config.jsonc`, tanto las migraciones como el seed están habilitados, y `db.seed.sql_paths` apunta a `./seed.sql`. El esquema del marketplace se incorporará con sus propias migraciones conforme avance el desarrollo.
+`migrations/` contiene el hook institucional y el modelo y permisos mínimos de cuentas descritos más adelante. `seed.sql` está codificado en UTF-8 y no incluye datos funcionales. En `config.jsonc`, tanto las migraciones como el seed están habilitados, y `db.seed.sql_paths` apunta a `./seed.sql`. Los demás módulos se incorporarán progresivamente.
 
-`tests/` reúne las pruebas pgTAP de la infraestructura (`bootstrap_test.sql`) y del hook institucional (`institutional_signup_hook_test.sql`). `templates/email-otp.html` es la plantilla HTML de los códigos OTP.
+`tests/` reúne pruebas pgTAP de infraestructura, hook institucional, integridad de cuentas y RLS. `templates/email-otp.html` es la plantilla HTML de los códigos OTP.
 
 `.env.example` contiene las plantillas de variables para habilitar Google OAuth en desarrollo local y para configurar el SMTP externo de Resend, sin credenciales reales. La copia operativa `supabase/.env.local` es privada, está excluida por `supabase/.gitignore` y no debe incorporarse al índice de Git.
 
@@ -46,7 +50,7 @@ Ejecutar desde la raíz del repositorio:
 | `npx supabase migration list` | Consultar el historial de migraciones local. |
 | `npx supabase stop` | Detener los servicios locales. |
 | `npm run test:db` | Ejecutar las pruebas de PostgreSQL mediante pgTAP. |
-| `npm run test:integration` | Comprobar los clientes Next.js contra Storage local con una clave publicable. |
+| `npm run test:integration` | Comprobar Storage y acceso con sesiones OTP reales en el stack local. |
 
 En Windows puede utilizarse `npx.cmd` y `npm.cmd`.
 
@@ -80,6 +84,12 @@ curl.exe --fail --silent --show-error http://127.0.0.1:54321/auth/v1/health
 La migración `migrations/20261219000000_restrict_signup_to_institutional_email.sql` crea el esquema privado `auth_hooks` y la función `auth_hooks.restrict_signup_to_institutional_email(jsonb)`. El hook Before User Created está activado en `config.jsonc` y solo permite crear usuarios con correo del dominio `unmsm.edu.pe`; los dominios ajenos se rechazan mediante Google y OTP.
 
 El hook restringe la creación de usuarios, no la autorización ni el inicio de sesión de cuentas existentes. Las pruebas de `tests/institutional_signup_hook_test.sql` validan la regla y los permisos. El procedimiento de aplicación y comprobación se describe en la [guía de configuración local](../docs/engineering/local-setup.md#restringir-el-alta-al-dominio-institucional).
+
+### Cuentas y permisos mínimos
+
+`public.accounts` tiene UUID propio y `auth_user_id` obligatorio, único y referenciado a `auth.users` con `ON DELETE RESTRICT`. `participation_status` admite `active`, `restricted` y `suspended`; `onboarding_completed_at` y `deactivated_at` son condiciones independientes y pueden ser nulas. `active` por defecto no significa que el registro esté completo ni habilita por sí solo el marketplace.
+
+La tabla tiene RLS habilitada. La política `accounts_select_own` permite a `authenticated` leer solo la fila cuyo `auth_user_id` coincide con `auth.uid()`. Los privilegios SQL limitan esa lectura a `onboarding_completed_at`, `participation_status` y `deactivated_at`; no conceden lectura de identificadores ni escrituras. `anon` y `service_role` no tienen acceso directo concedido a la tabla. Las operaciones futuras requerirán permisos y políticas propios.
 
 ### Correo local, OTP y Resend
 
@@ -118,15 +128,15 @@ Esta decisión afecta únicamente al entorno local de desarrollo.
 
 ## Estado
 
-La infraestructura local y las pruebas pgTAP están validadas. El 19/12/2026 se aprobaron 39/39 pruebas: 4 de `tests/bootstrap_test.sql` y 35 de `tests/institutional_signup_hook_test.sql`.
+En la validación local de G1-01 se reportaron **69/69 pruebas pgTAP** de los cuatro archivos de `tests/`. La integración con sesiones reales y evidencia ficticia controlada se describe en la [guía local](../docs/engineering/local-setup.md#integración-local-de-g1-01).
 
 La viabilidad técnica de E0-04 está validada localmente: Google OAuth con una cuenta institucional, restricción de alta al dominio institucional, OTP con Mailpit y Resend, e identidad única entre Google y OTP. El detalle de evidencias, limitaciones y pendientes está en el [registro E0-04](../docs/planning/e0-04-institutional-viability.md).
 
 La reconstrucción local mediante `npx.cmd supabase db reset` se validó el 17/12/2026 con las cuatro pruebas iniciales de `tests/bootstrap_test.sql`. Supabase puede mostrar una advertencia esperada al ignorar `.gitkeep` porque no es una migración aplicable.
 
-El esquema del marketplace y sus políticas RLS aún no existen; la única migración actual pertenece al hook de restricción de alta y no crea tablas del marketplace. `seed.sql` tampoco contiene datos funcionales.
+Solo existe el modelo mínimo de cuentas y sus permisos de lectura propia; los demás módulos del marketplace siguen pendientes. `seed.sql` no contiene datos funcionales.
 
-La configuración local de Auth usa `http://127.0.0.1:3000` en `site_url` y `additional_redirect_urls`. Google OAuth se activa mediante `supabase/.env.local`; Mailpit es el transporte de correo predeterminado y Resend solo se habilita de forma explícita. Google OAuth está configurado en modo Testing y no existe infraestructura remota de Supabase configurada. Las interfaces de autenticación, las sesiones SSR, los perfiles, la revocación y los permisos permanecen pendientes.
+La configuración local de Auth usa `http://127.0.0.1:3000` en `site_url` y `additional_redirect_urls`. Google OAuth se activa mediante `supabase/.env.local`; Mailpit es el transporte predeterminado y Resend solo se habilita explícitamente. Google OAuth está en modo Testing y no existe infraestructura remota configurada. Hay bases SSR y de autorización; los flujos completos de autenticación, perfiles y revocación permanecen pendientes.
 
 ## Documentación relacionada
 

@@ -7,6 +7,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // Vitest ejecuta estos módulos en el servidor sin el alias de compilación de Next.js.
+      'server-only': 'next/dist/compiled/server-only/empty.js',
     },
   },
   test: {

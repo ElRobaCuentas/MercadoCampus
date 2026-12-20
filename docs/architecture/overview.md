@@ -86,9 +86,13 @@ No se deben introducir modificaciones manuales en producción que no puedan repr
 
 La autenticación y la autorización son responsabilidades diferentes.
 
-Supabase Auth será la infraestructura de identidad y sesiones de la aplicación. En el entorno local se validó técnicamente la viabilidad de Google OAuth, la autenticación mediante OTP por correo, la entrega con Mailpit y Resend, y la restricción de alta al dominio institucional. Esta validación se registra en [E0-04 — Viabilidad institucional](../planning/e0-04-institutional-viability.md).
+Supabase Auth proporciona la infraestructura de identidad y sesiones. En el entorno local se validó técnicamente la viabilidad de Google OAuth, OTP por correo, la entrega con Mailpit y Resend, y la restricción de alta al dominio institucional. Esta validación se registra en [E0-04 — Viabilidad institucional](../planning/e0-04-institutional-viability.md).
 
-La viabilidad técnica no equivale a la implementación funcional. La integración con Next.js, las sesiones de aplicación, los perfiles, la revocación y los permisos permanecen pendientes. El hook de alta restringe la creación de usuarios, pero no constituye por sí solo un sistema completo de autorización institucional.
+G1-01 incorpora el proxy de Next.js para renovación y propagación de cookies, el cliente de servidor sin caché compartida, el resolvedor de acceso y guardas por operación. El resolvedor verifica la identidad con `getUser()` y consulta las tres columnas permitidas de la cuenta propia bajo RLS. Una sesión válida no acredita elegibilidad institucional: sin lector de evidencia confiable se deniega el acceso al marketplace. El hook de alta tampoco constituye una autorización institucional completa.
+
+La fuente definitiva de evidencia institucional corresponde a G1-03/G1-05. El lector ficticio se usa exclusivamente en el arnés de pruebas. Los flujos completos de Google y OTP en la aplicación, registro, perfiles, revocación y administración permanecen pendientes. El aviso mínimo de suspensión puede renderizar HTTP 200 ante indisponibilidad técnica, aunque la guarda distingue el resultado técnico 503.
+
+El [contrato de acceso para José](../../apps/web/README.md#contrato-de-acceso-para-josé) detalla rutas, estados y responsabilidades de integración.
 
 El acceso a datos deberá protegerse mediante RLS, permisos de mínimo privilegio y validaciones del lado del servidor cuando corresponda.
 
@@ -151,19 +155,19 @@ Cualquier incorporación futura deberá responder a una necesidad demostrada y q
 
 ## 11. Estado de implementación
 
-Estado documentado al 19/12/2026:
+Estado de trabajo de G1-01, previo a integración:
 
 | Elemento | Estado |
 |---|---|
 | Monorepo y aplicación Next.js | Implementado y validado localmente. |
 | Supabase local | Implementado y validado localmente. |
-| Clientes Supabase Browser y Server | Configurados con validación de URL y clave publicable. Manejo completo de sesiones y refresco pendiente de la etapa de autenticación. |
-| Conectividad Next.js y Supabase | Validada localmente: `test:integration` lee la lista de buckets de Storage desde el servidor y Chromium, con una aplicación de prueba separada y sin credenciales privilegiadas. |
+| Clientes Supabase Browser y Server | Configurados con URL y clave publicable; proxy SSR para renovación y propagación de cookies. |
+| Conectividad Next.js y Supabase | Validada localmente para Storage y acceso con sesiones OTP reales en una aplicación de prueba separada. |
 | Infraestructura de pruebas | Implementada y validada localmente. |
 | GitHub Actions | Configurado, pendiente de ejecución remota. |
-| Esquema de datos del marketplace | Pendiente. |
+| Esquema de datos del marketplace | Modelo mínimo de cuentas y RLS de lectura propia implementados; demás módulos pendientes. |
 | Autenticación institucional — viabilidad técnica | Validada localmente el 19/12/2026: Google OAuth, OTP con Mailpit y Resend, restricción de alta e identidad única. Ver [registro E0-04](../planning/e0-04-institutional-viability.md). |
-| Autenticación institucional — implementación funcional | Pendiente: integración con Next.js, sesiones de aplicación, perfiles, revocación y permisos. |
+| Autenticación institucional — implementación funcional | Bases de sesión y autorización implementadas; flujos completos y fuente definitiva de elegibilidad pendientes. |
 | Módulos funcionales | Pendientes. |
 | Back-office administrativo | Pendiente. |
 | Infraestructura de producción | Pendiente. |

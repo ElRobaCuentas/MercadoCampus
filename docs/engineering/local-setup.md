@@ -133,7 +133,7 @@ En la CLI 3.7.0 el destino es local por defecto. Para E0, no agregar `--remote`;
 
 La reconstrucción local se validó el 17/12/2026. El historial de migraciones quedó vacío y las cuatro pruebas pgTAP de `supabase/tests/bootstrap_test.sql` se aprobaron después del reset. Supabase puede mostrar una advertencia esperada al ignorar `migrations/.gitkeep`.
 
-El modelo de datos del marketplace aún no tiene migraciones; las pruebas propias del esquema quedarán pendientes al incorporarse. La migración del hook de alta institucional se describe a continuación.
+El modelo mínimo `accounts` y sus permisos se incorporaron después de esa reconstrucción histórica; consultar las migraciones vigentes en [Supabase](../../supabase/README.md). Para aplicarlas sin borrar datos, revisar primero el historial y usar `supabase migration up`.
 
 ### Habilitar Google OAuth local
 
@@ -198,7 +198,7 @@ Start-Process "http://127.0.0.1:54321/auth/v1/authorize?provider=google"
 
 El flujo de comprobación debe abrirse en una ventana privada y probarse por separado con cada cuenta de prueba. El resultado esperado es que Google redirija al callback de Supabase, que Auth registre la identidad en Supabase Studio local y que el navegador vuelva a `http://127.0.0.1:3000` sin error. Probar también la cancelación del consentimiento y verificar que no crea una sesión nueva.
 
-Estas comprobaciones validan Google ↔ Supabase Auth. No prueban las sesiones SSR de la aplicación porque su implementación sigue pendiente. La URL de retorno directa puede contener tokens: no copiarla, registrarla ni compartir capturas o archivos HAR. Al finalizar, confirmar que `supabase/.env.local` sigue ignorado y fuera del índice de Git.
+Estas comprobaciones validan Google ↔ Supabase Auth; no prueban por sí solas las sesiones SSR de la aplicación. La URL de retorno directa puede contener tokens: no copiarla, registrarla ni compartir capturas o archivos HAR. Al finalizar, confirmar que `supabase/.env.local` sigue ignorado y fuera del índice de Git.
 
 ### Restringir el alta al dominio institucional
 
@@ -218,7 +218,7 @@ npx.cmd supabase config validate
 npx.cmd supabase migration list
 ```
 
-`config validate` comprueba la sintaxis y los valores de la configuración versionada; no valida que Auth pueda ejecutar la función. En la lista local, la única migración pendiente debe ser `20261219000000_restrict_signup_to_institutional_email.sql`.
+`config validate` comprueba la sintaxis y los valores de la configuración versionada; no valida que Auth pueda ejecutar la función. Revisar todas las migraciones pendientes antes de aplicarlas: `migration up` aplica las pendientes, no solo la del hook.
 
 2. Aplicar las migraciones pendientes sobre la base existente:
 
@@ -445,7 +445,17 @@ npm.cmd run test:integration
 - `typecheck` genera los tipos de Next.js antes de ejecutar TypeScript; no requiere una compilación previa.
 - `test:db` requiere Supabase local en ejecución.
 - `test:e2e` requiere Chromium y la compilación de `build`; Playwright inicia su propio servidor en el puerto 3100 y comprueba la portada y el CSS computado de Tailwind.
-- `test:integration` requiere Chromium, el stack local activo y el puerto 3101 libre. No requiere `.env.local` ni una compilación previa. Consulta la CLI sin imprimir su salida y pasa al proceso de prueba solo la URL de loopback y la clave publicable como configuración de Supabase. La aplicación aislada importa los clientes reales y realiza una lectura anónima de la lista de buckets de Storage durante el renderizado del servidor y desde Chromium. No crea usuarios, tablas ni datos, no incorpora rutas al build de producción y no certifica sesiones, refresco, autenticación institucional ni políticas del marketplace.
+- `test:integration` requiere Chromium, Docker y Supabase local activos, migraciones aplicadas, Mailpit local y el puerto 3101 libre. No requiere `.env.local` de la aplicación ni una compilación previa. Consulta la CLI sin imprimir credenciales y exige la API `http://127.0.0.1:54321`; la aplicación de prueba separada escucha en `127.0.0.1:3101` y no incorpora sus rutas al build de producción.
+
+### Integración local de G1-01
+
+El arnés en `apps/web/tests/integration/` reutiliza el proxy, los clientes, el resolvedor y el aviso de suspensión reales. Además del smoke de Storage, crea dos identidades ficticias únicas por corrida y obtiene sesiones reales mediante OTP capturados por Mailpit (`127.0.0.1:54324`). Antes de enviar, comprueba que Auth usa el SMTP de Mailpit local y que este no tiene relay ni reenvío configurados; no usar SMTP externo ni identidades institucionales reales.
+
+Las cuentas ficticias se preparan con SQL privilegiado solo para los fixtures; las consultas que verifican la autorización usan las sesiones ordinarias y la clave publicable. El lector institucional controlado vive exclusivamente en el arnés: un archivo temporal asocia los UUID y correos de prueba. No es una fuente de elegibilidad para la aplicación ni un bypass de sus reglas.
+
+Se comprueban estados de cuenta, acceso cruzado bajo RLS, aviso por URL directa y navegación pública. Para provocar una renovación real sin cambiar la configuración global, se envejece el vencimiento almacenado en una copia de la cookie de prueba; se verifica que el proxy propaga la sesión renovada al servidor y al cliente. Al finalizar, el arnés elimina solo las cuentas, identidades y mensajes de la corrida y el archivo temporal, y comprueba la limpieza. Si una ejecución se interrumpe o falla la limpieza, revisar sus fixtures antes de repetir; no ejecutar un reset ni borrar datos ajenos.
+
+En 05/06 se reportaron 12/12 escenarios funcionales, 2/2 pruebas de integración, 35/35 unitarias y 69/69 pgTAP, además de lint y typecheck aprobados. Es evidencia de esa ejecución local, no de CI ni de una nueva ejecución al leer esta guía. La fuente institucional definitiva sigue pendiente de G1-03/G1-05.
 
 **Evidencia del cierre local de E0:** en Windows con Node 24.24.0, npm 11.21.3 y Docker Desktop pasaron la instalación estricta, lint, typecheck, las seis pruebas Vitest, el build y ambos smoke de Playwright. El reset local aplicó el seed, dejó cero migraciones y pasó las cuatro aserciones de pgTAP. `npm audit` no reportó avisos para el lockfile en esa ejecución. La reproducción independiente y la primera ejecución de CI en Ubuntu siguen pendientes.
 

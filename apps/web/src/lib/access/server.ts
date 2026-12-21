@@ -34,7 +34,17 @@ export async function resolveAccess(readEvidence?: ReadInstitutionalEvidence): P
   }
 
   let account: ReturnType<typeof parseAccountState>
+  let institutionalCurrent = true
   try {
+    // El lector inyectado es exclusivo del arnés existente de G1-01.
+    if (!readEvidence) {
+      const { data, error } = await supabase.rpc('registration_access').single<{ session_live: boolean; institutional_current: boolean }>()
+      if (error || typeof data?.session_live !== 'boolean' || typeof data.institutional_current !== 'boolean') {
+        return { ok: false, reason: 'account_unavailable' }
+      }
+      if (!data.session_live) return { ok: true, access: { kind: 'anonymous', entry: '/acceso' }, account: 'unchecked' }
+      institutionalCurrent = data.institutional_current
+    }
     const { data, error } = await supabase.from('accounts').select(accountColumns).maybeSingle()
     if (error) return { ok: false, reason: 'account_unavailable' }
     account = parseAccountState(data)
@@ -43,13 +53,13 @@ export async function resolveAccess(readEvidence?: ReadInstitutionalEvidence): P
     return { ok: false, reason: 'account_unavailable' }
   }
 
-  let eligibility: 'confirmed' | 'unavailable' = 'unavailable'
+  let eligibility: 'confirmed' | 'unavailable' | 'expired' = 'unavailable'
   if (account?.participation_status !== 'suspended' && user.email) {
     try {
       const evidence = readEvidence
         ? await readEvidence(user.id)
         : await readInstitutionalEvidence(supabase.auth, user)
-      if (evidence?.userId === user.id && evidence.email === user.email) eligibility = 'confirmed'
+      if (evidence?.userId === user.id && evidence.email === user.email) eligibility = institutionalCurrent ? 'confirmed' : 'expired'
     } catch {
       return { ok: false, reason: 'evidence_unavailable' }
     }

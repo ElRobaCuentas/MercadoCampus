@@ -411,6 +411,22 @@ Obtener estos valores mediante supabase status.
 
 Usar únicamente una clave `sb_publishable_…`: los clientes rechazan otros formatos, incluidas las claves JWT heredadas. No utilizar claves secretas o privilegiadas en variables NEXT_PUBLIC.
 
+### Configurar el canal de vigencia institucional
+
+Con Supabase local activo, aplicar las migraciones pendientes revisadas y el seed local de documentos provisionales. La migración crea `mc_institutional_writer` sin LOGIN; si el rol compatible ya existe en el clúster, conserva su contraseña y LOGIN. El rol no debe ser superusuario, tener membresías ni acceso directo a tablas. Un `supabase db reset` completo puede recrear el clúster y eliminar el rol y su credencial: en ese caso hay que volver a provisionarlo. No usar reset para aplicar la migración de avance.
+
+Para una instalación nueva, habilitar LOGIN y asignar una contraseña local aleatoria y exclusiva mediante un procedimiento privado, por ejemplo `\password mc_institutional_writer` en `psql` interactivo. No reemplazar una contraseña existente que ya funcione ni usar la contraseña de `postgres`. En `apps/web/.env.local`, archivo privado ignorado por Git, agregar `MC_INSTITUTIONAL_WRITER_URL` con la URL PostgreSQL del rol y host `127.0.0.1:54322`; el formato es `postgresql://mc_institutional_writer:<contraseña-local>@127.0.0.1:54322/postgres`. No imprimir ni compartir el valor, ni usar el prefijo `NEXT_PUBLIC_`. Reiniciar Next.js después de configurar la variable.
+
+Sin ese canal, Google y OTP pueden autenticar pero no registrar la vigencia institucional. Antes de cualquier despliegue remoto debe aprobarse y validarse un canal seguro fuera de loopback: el escritor actual solo admite el host local.
+
+#### Actualizar G1-05 ya aplicado
+
+La migración `20261221000000_registration_email_forward.sql` reemplaza las funciones existentes conservando sus permisos y propietarios. Compara sin distinguir mayúsculas los correos institucionales válidos de Auth, JWT, identidad Google y constancia; no modifica filas ni credenciales. Para actualizar una base local existente, desde la raíz y con el stack local correcto seleccionado:
+
+1. Consultar el historial con `npx.cmd supabase migration list` y revisar **todas** las migraciones pendientes. Continuar solo si son las esperadas y existe un respaldo apropiado.
+2. Ejecutar `npx.cmd supabase migration up`. La CLI 3.7.0 apunta al entorno local por defecto; no agregar `--remote`. El comando aplica todas las migraciones pendientes, no únicamente esta.
+3. Verificar el historial y ejecutar las pruebas focalizadas correspondientes. No se requiere `db reset`, recrear el rol ni cambiar su contraseña. La aplicación actualizada también debe estar desplegada para normalizar los correos en TypeScript.
+
 ## 8. Instalar Chromium
 
 ```powershell
@@ -441,6 +457,7 @@ npm.cmd run test:db
 npm.cmd run build
 npm.cmd run test:e2e
 npm.cmd run test:integration
+npm.cmd run test:auth:revocation
 npm.cmd run test:auth
 ```
 
@@ -448,7 +465,8 @@ npm.cmd run test:auth
 - `test:db` requiere Supabase local en ejecución.
 - `test:e2e` requiere Chromium y la compilación de `build`; Playwright inicia su propio servidor en el puerto 3100 y comprueba la portada y el CSS computado de Tailwind.
 - `test:integration` requiere Chromium, Docker y Supabase local activos, migraciones aplicadas, Mailpit local y el puerto 3101 libre. No requiere `.env.local` de la aplicación ni una compilación previa. Consulta la CLI sin imprimir credenciales y exige la API `http://127.0.0.1:54321`; la aplicación de prueba separada escucha en `127.0.0.1:3101` y no incorpora sus rutas al build de producción. Excluye la suite de autenticación.
-- `test:auth` requiere Chromium, Docker, Supabase local activo y Mailpit local, con el puerto 3102 libre. No requiere `.env.local` ni compilación previa. Playwright inicia la aplicación real en `127.0.0.1:3102` con `APP_ORIGIN` explícito y ejecuta la suite de autenticación, que respeta el intervalo real de reenvío de 60 segundos.
+- `test:auth:revocation` requiere Docker, Supabase local y Mailpit sin relay. Crea identidades ficticias únicas y elimina sus sesiones y mensajes; no necesita Chromium ni el canal escritor. CI lo ejecuta en el job de base de datos.
+- `test:auth` requiere Chromium, Docker, Supabase local activo, Mailpit local, migraciones y seed aplicados, el rol escritor provisionado y `MC_INSTITUTIONAL_WRITER_URL` disponible para el servidor de prueba. Puede cargarse desde el entorno del proceso o desde `apps/web/.env.local`; no requiere compilación previa. Playwright inicia la aplicación real en `127.0.0.1:3102` con `APP_ORIGIN` explícito y respeta el intervalo real de reenvío de 60 segundos.
 
 ### Integración local de G1-01
 
@@ -458,7 +476,7 @@ Las cuentas ficticias se preparan con SQL privilegiado solo para los fixtures; l
 
 Se comprueban estados de cuenta, acceso cruzado bajo RLS, aviso por URL directa y navegación pública. Para provocar una renovación real sin cambiar la configuración global, se envejece el vencimiento almacenado en una copia de la cookie de prueba; se verifica que el proxy propaga la sesión renovada al servidor y al cliente. Al finalizar, el arnés elimina solo las cuentas, identidades y mensajes de la corrida y el archivo temporal, y comprueba la limpieza. Si una ejecución se interrumpe o falla la limpieza, revisar sus fixtures antes de repetir; no ejecutar un reset ni borrar datos ajenos.
 
-En 05/06 se reportaron 12/12 escenarios funcionales, 2/2 pruebas de integración, 35/35 unitarias y 69/69 pgTAP, además de lint y typecheck aprobados. Es evidencia de esa ejecución local, no de CI ni de una nueva ejecución al leer esta guía. G1-03 incorporó después el acceso web con Google y OTP y la evidencia nativa de Supabase Auth; la fuente institucional definitiva sigue pendiente de G1-05.
+En 05/06 se reportaron 12/12 escenarios funcionales, 2/2 pruebas de integración, 35/35 unitarias y 69/69 pgTAP, además de lint y typecheck aprobados. Es evidencia de esa ejecución local, no de CI ni de una nueva ejecución al leer esta guía. G1-03 incorporó después el acceso web y G1-05 implementa el registro y la vigencia institucional local; sus validaciones pendientes y el canal remoto se describen en la documentación de la aplicación.
 
 ### Integración local de G1-03
 

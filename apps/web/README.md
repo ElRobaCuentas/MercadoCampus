@@ -61,7 +61,7 @@ No incorporar credenciales privadas ni archivos de configuración local al repos
 
 ## Estado
 
-G1-01 incorpora el modelo mínimo de cuenta, la renovación de sesión, las guardas de acceso y el aviso de suspensión. G1-03 conecta Google institucional y OTP con ese resolvedor. La evidencia se comprueba contra Supabase Auth en cada resolución de acceso; las sesiones por contraseña no habilitan el marketplace. El registro, el catálogo y la reactivación siguen pendientes.
+G1-01 incorpora el modelo mínimo de cuenta, la renovación de sesión, las guardas de acceso y el aviso de suspensión. G1-03 conecta Google institucional y OTP con ese resolvedor. G1-05 incorpora el registro local y la vigencia por cuenta mediante OTP y Google verificado contra userinfo; la reverificación por Google está implementada y pendiente de validación manual con Google real. Las sesiones por contraseña no habilitan el marketplace. El catálogo y la reactivación no forman parte de esta entrega.
 
 En 05/06 se reportaron 12/12 escenarios funcionales, 2/2 integraciones, 35/35 unitarias y 69/69 pgTAP, además de lint y typecheck aprobados. La [guía local](../../docs/engineering/local-setup.md#integración-local-de-g1-01) describe requisitos, alcance y limpieza del arnés.
 
@@ -73,7 +73,7 @@ Referencia técnica del [contrato aprobado G1-01 en Notion](https://app.notion.c
 |---|---|
 | `/` | Implementada como portada provisional; landing completa en G1-02. |
 | `/acceso`, `/acceso/verificar`, `/auth/callback` | Implementadas en G1-03; callback OAuth como Route Handler. |
-| `/registro` | Reservada para G1-05. |
+| `/registro` | Incorporación común de G1-05, con documentos provisionales solo en local. |
 | `/inicio` | Reservada para navegación privada G1-06. |
 | `/terminos`, `/privacidad`, `/ayuda` | Destinos públicos reservados para G1-04. |
 | `/cuenta/suspendida` | Aviso mínimo implementado en G1-01, fuera del marketplace. |
@@ -86,6 +86,7 @@ Referencia técnica del [contrato aprobado G1-01 en Notion](https://app.notion.c
 | `anonymous` | `/acceso` | Visitante: contenido público, sin catálogo, búsqueda, publicaciones ni perfiles. |
 | `registration_required` | `/registro` | Identidad elegible con alta incompleta o sin cuenta; sin marketplace. |
 | `institutional_access_unavailable` | `null` | No hay evidencia institucional confiable: denegar participación de forma recuperable. |
+| `institutional_reverification_required` | `/acceso` | Sesión de método admitido, pero vigencia institucional por cuenta ausente o vencida. Presentar la opción de reverificar; no es una suspensión. |
 | `deactivated` | `/cuenta/reactivar` | Desactivación voluntaria; no se revierte al autenticarse. |
 | `suspended` | `/cuenta/suspendida` | Sin marketplace: aviso propio; revisión y cierre de sesión cuando estén disponibles. |
 | `marketplace` | `/inicio` | Cuenta habilitada; `canCreateOrPublishNewOffer` distingue activa (`true`) de restringida (`false`). |
@@ -98,8 +99,18 @@ Juan mantiene el resolvedor y `authorizeAccess()` del lado servidor: comprueba s
 
 ## Validar autenticación local
 
+G1-05 comprueba por cuenta los 90 días desde la última autenticación institucional probada, independientemente del refresh SSR y de las medidas. Un cierre de sesión local revoca la sesión actual. El resolvedor y la finalización comprueban `session_id` en Auth; la revocación administrativa y su validación integrada siguen en G1-07.
+
+Cuando vence la vigencia, `/acceso` ofrece reverificación con Google u OTP. Si ya existe una sesión, el callback de Google comprueba que la identidad obtenida corresponda al mismo usuario antes de guardar sus cookies o registrar la vigencia; una cuenta distinta se rechaza. La reverificación no modifica el perfil, las aceptaciones ni las medidas de participación.
+
+Antes de ejecutar `test:auth`, aplica las migraciones locales, carga los documentos de `supabase/seed.sql` y provisiona `mc_institutional_writer` con una contraseña local aleatoria. Inyecta `MC_INSTITUTIONAL_WRITER_URL` únicamente en el servidor, con formato `postgresql://mc_institutional_writer:<contraseña-local>@127.0.0.1:54322/postgres`. Nunca uses la contraseña de `postgres`. En CI se provisiona una credencial efímera para el stack descartable. El rol solo puede ejecutar los escritores OTP y Google, en un esquema fuera de Data API; `postgres` (Postgres.js) es el cliente de ese canal. Si falta el canal, el flujo no registra vigencia.
+
+En Google, el callback PKCE confirma con Google userinfo que el token del intercambio pertenece a la misma identidad institucional verificada antes de registrar la vigencia. El token del proveedor se retira antes de persistir la sesión SSR y no se guarda en la aplicación. La validación manual con Google real sigue pendiente. Los documentos locales son de prueba; el piloto requiere documentos definitivos y resolver las condiciones de participación de menores.
+
+Para el registro incompleto, los nombres separados disponibles en userinfo se trasladan en una cookie temporal de 15 minutos, limitada a `/registro` y asociada a la sesión autenticada. Son editables y no se escriben en el perfil hasta completar el formulario. Los atributos ausentes y el registro por OTP dejan sus campos vacíos; no se divide el nombre completo. La cookie se elimina al completar el registro, cerrar sesión o autenticarse de nuevo.
+
 - **OTP automatizado:** con Supabase local y Mailpit activos y con cuota de correo disponible, ejecutar `npm exec --workspace=web -- playwright test --config=playwright.auth.config.ts`. La prueba usa la aplicación real en el puerto 3102 y espera el intervalo nativo de reenvío.
-- **Google y alternancia manual:** habilitar Google con la [configuración local de Supabase](../../supabase/README.md#google-oauth-local), conservar Mailpit y ejecutar `npm run dev`. Abrir `http://127.0.0.1:3000/acceso` en un contexto sin sesión. Completar Google con una cuenta institucional de prueba y comprobar que la app reconoce la identidad. Usar otro contexto sin sesión para entrar por OTP con el mismo correo; leer el código solo en Mailpit. Confirmar localmente que ambas sesiones corresponden al mismo `auth.users.id` y que los métodos son `oauth` y `otp`. En un contexto limpio, comprobar también la cancelación real y el rechazo de una cuenta ajena al dominio si está autorizada en la audiencia de Testing. No copiar identificadores, correos, códigos ni tokens a la evidencia compartida.
+- **Google y alternancia manual:** habilitar Google con la [configuración local de Supabase](../../supabase/README.md#google-oauth-local), conservar Mailpit y ejecutar `npm run dev`. Abrir `http://127.0.0.1:3000/acceso` en un contexto sin sesión. Completar Google con una cuenta institucional de prueba y comprobar que la app reconoce la identidad y que la cuenta registró la vigencia tras el intercambio PKCE. Usar otro contexto sin sesión para entrar por OTP con el mismo correo; leer el código solo en Mailpit. Confirmar localmente que ambas sesiones corresponden al mismo `auth.users.id` y que los métodos son `oauth` y `otp`. En un contexto limpio, comprobar también la cancelación real y el rechazo de una cuenta ajena al dominio si está autorizada en la audiencia de Testing. No copiar identificadores, correos, códigos ni tokens a la evidencia compartida.
 
 ## Documentación relacionada
 

@@ -4,10 +4,10 @@ import type { AccessView } from '@/lib/access/contract'
 import { classifyAccount, decideOperation, getAccessRedirect, getSafeReturnPath } from '@/lib/access/policy'
 import { authorizeAccess, getAccessView, resolveAccess } from '@/lib/access/server'
 
-const { getUser, getClaims, from, select, maybeSingle } = vi.hoisted(() => ({
-  getUser: vi.fn(), getClaims: vi.fn(), from: vi.fn(), select: vi.fn(), maybeSingle: vi.fn(),
+const { getUser, getClaims, from, select, maybeSingle, rpc, single } = vi.hoisted(() => ({
+  getUser: vi.fn(), getClaims: vi.fn(), from: vi.fn(), select: vi.fn(), maybeSingle: vi.fn(), rpc: vi.fn(), single: vi.fn(),
 }))
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser, getClaims }, from }) }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser, getClaims }, from, rpc }) }))
 
 const timestamp = '2026-12-20T00:00:00Z'
 const active = { participation_status: 'active', onboarding_completed_at: timestamp, deactivated_at: null } as const
@@ -22,6 +22,8 @@ beforeEach(() => {
   from.mockReturnValue({ select })
   select.mockReturnValue({ maybeSingle })
   maybeSingle.mockResolvedValue({ data: active, error: null })
+  rpc.mockReturnValue({ single })
+  single.mockResolvedValue({ data: { session_live: true, institutional_current: true }, error: null })
 })
 
 describe('server access resolution', () => {
@@ -161,6 +163,30 @@ describe('native institutional evidence', () => {
   it.each(['otp', 'oauth'])('authorizes an eligible active account with %s', async (method) => {
     getClaims.mockResolvedValue({ data: { claims: { ...claims, amr: [{ method }] } }, error: null })
     expect(await authorizeAccess('marketplace')).toMatchObject({ ok: true })
+  })
+
+  it('matches mixed-case Auth, JWT and Google identity emails without accepting another address', async () => {
+    getUser.mockResolvedValue({ data: { user: { ...identity, email: 'Fixture@UNMSM.EDU.PE', email_confirmed_at: timestamp,
+      identities: [{ ...google, identity_data: { ...google.identity_data, email: 'FIXTURE@unmsm.edu.pe' } }],
+    } }, error: null })
+    getClaims.mockResolvedValue({ data: { claims: { ...claims, email: 'fIxTuRe@unmsm.edu.pe', amr: [{ method: 'oauth' }] } }, error: null })
+    expect(await authorizeAccess('marketplace')).toMatchObject({ ok: true })
+    getClaims.mockResolvedValue({ data: { claims: { ...claims, email: 'different@unmsm.edu.pe', amr: [{ method: 'oauth' }] } }, error: null })
+    expect(await authorizeAccess('marketplace')).toMatchObject({ ok: false, status: 403 })
+  })
+
+  it('denies expired institutional eligibility without interpreting it as suspension', async () => {
+    single.mockResolvedValue({ data: { session_live: true, institutional_current: false }, error: null })
+    getClaims.mockResolvedValue({ data: { claims: { ...claims, amr: [{ method: 'otp' }] } }, error: null })
+    expect(await authorizeAccess('marketplace')).toMatchObject({ ok: false, status: 403, access: { kind: 'institutional_reverification_required' } })
+    maybeSingle.mockResolvedValue({ data: suspended, error: null })
+    expect(await getAccessView()).toMatchObject({ access: { kind: 'suspended' } })
+  })
+
+  it('denies a revoked session even if the account has current verification', async () => {
+    single.mockResolvedValue({ data: { session_live: false, institutional_current: true }, error: null })
+    expect(await authorizeAccess('marketplace')).toMatchObject({ ok: false, status: 401 })
+    expect(from).not.toHaveBeenCalled()
   })
 
   it.each([

@@ -1,10 +1,13 @@
 'use server'
 
-import type { AuthError } from '@supabase/supabase-js'
+import { isAuthSessionMissingError, type AuthError } from '@supabase/supabase-js'
 import { redirect } from 'next/navigation'
 import { getAppOrigin, getPostSignInPath, readPendingEmail, writePendingEmail } from '@/lib/auth/flow'
 import { institutionalDomain, normalizeInstitutionalEmail } from '@/lib/auth/institutional-email'
 import { createClient } from '@/lib/supabase/server'
+import { recordOtpLogin } from '@/lib/auth/record-institutional-login'
+import { writeRegistrationPrefill } from '@/lib/auth/registration-prefill'
+import { revokeRejectedSession } from '@/lib/auth/revoke-rejected-session'
 
 type OtpSendStatus = 'enviado' | 'espera' | 'envio'
 
@@ -12,9 +15,9 @@ function isRateLimited(error: AuthError | null) {
   return error?.status === 429
 }
 
-async function sendCode(email: string): Promise<OtpSendStatus> {
+async function sendCode(email: string, shouldCreateUser: boolean): Promise<OtpSendStatus> {
   try {
-    const { error } = await (await createClient()).auth.signInWithOtp({ email, options: { shouldCreateUser: true } })
+    const { error } = await (await createClient()).auth.signInWithOtp({ email, options: { shouldCreateUser } })
     return error ? isRateLimited(error) ? 'espera' : 'envio' : 'enviado'
   } catch {
     return 'envio'
@@ -41,9 +44,10 @@ export async function startGoogle() {
 }
 
 export async function requestCode(form: FormData) {
-  const email = normalizeInstitutionalEmail(form.get('email'))
+  const { data } = await (await createClient()).auth.getUser()
+  const email = normalizeInstitutionalEmail(data.user ? data.user.email : form.get('email'))
   if (!email) redirect('/acceso?estado=dominio')
-  const status = await sendCode(email)
+  const status = await sendCode(email, !data.user)
   if (status !== 'enviado') redirect(`/acceso?estado=${status}`)
   await writePendingEmail(email)
   redirect('/acceso/verificar')
@@ -52,7 +56,9 @@ export async function requestCode(form: FormData) {
 export async function resendCode() {
   const email = await readPendingEmail()
   if (!email) redirect('/acceso')
-  const status = await sendCode(email)
+  const { data } = await (await createClient()).auth.getUser()
+  if (data.user && normalizeInstitutionalEmail(data.user.email) !== email) redirect('/acceso')
+  const status = await sendCode(email, !data.user)
   if (status === 'enviado') await writePendingEmail(email)
   redirect(`/acceso/verificar?estado=${status}`)
 }
@@ -65,15 +71,31 @@ export async function verifyCode(form: FormData) {
 
   let failure: string | null
   try {
-    const { data, error } = await (await createClient()).auth.verifyOtp({ email, token, type: 'email' })
-    failure = !error && data.session ? null
-      : isRateLimited(error) ? 'espera'
-      : error?.code === 'otp_expired' ? 'codigo'
-      : 'indisponible'
+    const deferredCookies: Array<() => void> = []
+    const { auth } = await createClient({ deferCookieWrite: (write) => { deferredCookies.push(write) } })
+    const { data: before, error: beforeError } = await auth.getUser()
+    if ((beforeError && !isAuthSessionMissingError(beforeError)) || (before.user && normalizeInstitutionalEmail(before.user.email) !== email)) {
+      failure = 'indisponible'
+    } else {
+      const { data, error } = await auth.verifyOtp({ email, token, type: 'email' })
+      if (!error && data.session) {
+        if (before.user && before.user.id !== data.session.user.id) {
+          await revokeRejectedSession(data.session.access_token)
+          failure = 'indisponible'
+        } else {
+          // La sesión válida se conserva aunque falle el registro de vigencia.
+          deferredCookies.forEach((write) => write())
+          failure = await recordOtpLogin(auth, data.session, email) ? null : 'indisponible'
+        }
+      } else {
+        failure = isRateLimited(error) ? 'espera' : error?.code === 'otp_expired' ? 'codigo' : 'indisponible'
+      }
+    }
   } catch {
     failure = 'indisponible'
   }
   if (failure) redirect(`/acceso/verificar?estado=${failure}`)
+  await writeRegistrationPrefill(null)
   await writePendingEmail(null)
   redirect(await getPostSignInPath('/acceso/verificar'))
 }
@@ -81,4 +103,17 @@ export async function verifyCode(form: FormData) {
 export async function changeEmail() {
   await writePendingEmail(null)
   redirect('/acceso')
+}
+
+export async function signOut() {
+  let failed = false
+  try {
+    const { error } = await (await createClient()).auth.signOut({ scope: 'local' })
+    failed = Boolean(error)
+    await writePendingEmail(null)
+    await writeRegistrationPrefill(null)
+  } catch {
+    failed = true
+  }
+  redirect(failed ? '/acceso?estado=salida' : '/acceso')
 }

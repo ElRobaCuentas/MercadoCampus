@@ -66,10 +66,10 @@ test('G1-01: autorización con dos sesiones OTP reales', async ({ request, playw
     const evidence = { [a.id]: a.email, [b.id]: b.email }
     await writeEvidence(evidence)
 
-    await test.step('02 · identidad sin cuenta: registro requerido, sin redirección prematura', async () => {
+    await test.step('02 · identidad sin cuenta: registro requerido', async () => {
       const result = await access(403, 'registration_required', a)
       expect(result.resolution).toMatchObject({ account: 'missing', access: { entry: '/registro' } })
-      expect(result.redirect).toBeNull()
+      expect(result.redirect).toBe('/registro')
     })
     await test.step('03 · cuenta incompleta: sin marketplace', async () => {
       setAccount(a, 'active', false)

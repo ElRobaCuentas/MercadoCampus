@@ -94,8 +94,15 @@ jobs:
       - name: Web–Supabase integration
         run: npm run test:integration
 
+      - name: Rejected Auth session revocation integration
+        run: npm run test:auth:revocation
+
       - name: Authentication integration
-        run: npm run test:auth
+        run: |
+          writer_password=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')
+          echo "::add-mask::$writer_password"
+          docker exec supabase_db_MercadoCampus psql -Xq -v ON_ERROR_STOP=1 -U postgres -c "ALTER ROLE mc_institutional_writer LOGIN PASSWORD '$writer_password'"
+          MC_INSTITUTIONAL_WRITER_URL="postgresql://mc_institutional_writer:$writer_password@127.0.0.1:54322/postgres" npm run test:auth
 
       - name: Stop local Supabase
         if: always()

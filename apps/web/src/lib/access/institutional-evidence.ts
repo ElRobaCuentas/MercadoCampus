@@ -5,12 +5,13 @@ import { institutionalDomain, normalizeInstitutionalEmail } from '@/lib/auth/ins
 
 export async function readInstitutionalEvidence(auth: SupabaseClient['auth'], user: User) {
   const email = user.email
-  if (!email || normalizeInstitutionalEmail(email) !== email || !user.email_confirmed_at) return null
+  const normalized = normalizeInstitutionalEmail(email)
+  if (!email || !normalized || !user.email_confirmed_at) return null
 
   const { data, error } = await auth.getClaims()
   if (error) throw error
   const claims = data?.claims
-  if (!claims || claims.sub !== user.id || claims.email !== email || !claims.session_id) return null
+  if (!claims || claims.sub !== user.id || normalizeInstitutionalEmail(claims.email) !== normalized || !claims.session_id) return null
 
   // La lista de identidades vinculadas no identifica el método de esta sesión.
   const [entry, ...otherMethods] = Array.isArray(claims.amr) ? claims.amr : []
@@ -21,8 +22,8 @@ export async function readInstitutionalEvidence(auth: SupabaseClient['auth'], us
   // Google es el único proveedor OAuth habilitado para el producto.
   const [google, ...otherIdentities] = user.identities?.filter(({ provider }) => provider === 'google') ?? []
   const identity = google?.identity_data
-  if (!otherIdentities.length && google?.user_id === user.id && identity?.email === email &&
-      identity.email_verified === true && identity.custom_claims?.hd === institutionalDomain) {
+  if (!otherIdentities.length && google?.user_id === user.id && normalizeInstitutionalEmail(identity?.email) === normalized &&
+      identity?.email_verified === true && identity.custom_claims?.hd === institutionalDomain) {
     return { userId: user.id, email }
   }
   return null

@@ -1,0 +1,18 @@
+begin;
+select plan(14);
+select is(registration_private.institutional_email(' User@UNMSM.edu.pe '), 'user@unmsm.edu.pe', 'ASCII spaces around email are trimmed');
+select is(registration_private.institutional_email(E'\tuser@unmsm.edu.pe'), null::text, 'Leading tab is rejected');
+select is(registration_private.institutional_email(E'user@unmsm.edu.pe\t'), null::text, 'Trailing tab is rejected');
+select is(registration_private.institutional_email(E'us\ter@unmsm.edu.pe'), null::text, 'Internal tab is rejected');
+select is(registration_private.institutional_email(E'\nuser@unmsm.edu.pe'), null::text, 'Leading newline is rejected');
+select is(registration_private.institutional_email(E'user@unmsm.edu.pe\n'), null::text, 'Trailing newline is rejected');
+select is(registration_private.institutional_email(E'us\ner@unmsm.edu.pe'), null::text, 'Internal newline is rejected');
+select is(registration_private.institutional_email(E'\r\nuser@unmsm.edu.pe'), null::text, 'Leading CRLF is rejected');
+select is(registration_private.institutional_email(E'user@unmsm.edu.pe\r\n'), null::text, 'Trailing CRLF is rejected');
+select is(registration_private.institutional_email(E'user@unmsm.edu.pe \n'), null::text, 'Trailing space followed by newline is rejected');
+select is(registration_private.institutional_email(chr(160) || 'user@unmsm.edu.pe'), null::text, 'Leading NBSP is rejected');
+select is(registration_private.institutional_email('user@unmsm.edu.pe' || chr(160)), null::text, 'Trailing NBSP is rejected');
+select is(registration_private.institutional_email('us' || chr(160) || 'er@unmsm.edu.pe'), null::text, 'Internal NBSP is rejected');
+select is(registration_private.institutional_email('us er@unmsm.edu.pe'), null::text, 'Internal ASCII space is rejected');
+select * from finish();
+rollback;

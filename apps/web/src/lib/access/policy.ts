@@ -26,8 +26,9 @@ export function parseAccountState(value: unknown): AccountState | null {
   return { participation_status, onboarding_completed_at, deactivated_at }
 }
 
-export function classifyAccount(account: AccountState | null, eligibility: 'confirmed' | 'unavailable'): AccessView {
+export function classifyAccount(account: AccountState | null, eligibility: 'confirmed' | 'unavailable' | 'expired'): AccessView {
   if (account?.participation_status === 'suspended') return { kind: 'suspended', entry: '/cuenta/suspendida' }
+  if (eligibility === 'expired') return { kind: 'institutional_reverification_required', entry: '/acceso' }
   if (eligibility !== 'confirmed') return { kind: 'institutional_access_unavailable', entry: null }
   if (account?.deactivated_at) return { kind: 'deactivated', entry: '/cuenta/reactivar' }
   if (!account?.onboarding_completed_at) return { kind: 'registration_required', entry: '/registro' }
@@ -55,7 +56,7 @@ export function decideOperation(resolution: AccessResolution, operation: AccessO
 type Entry = Exclude<AccessView['entry'], null>
 
 // Solo se agregan destinos aquí una vez que la ruta correspondiente existe.
-const availableEntries: readonly Entry[] = ['/acceso', '/cuenta/suspendida']
+const availableEntries: readonly Entry[] = ['/acceso', '/cuenta/suspendida', '/registro']
 
 export function getAccessRedirect(
   access: AccessView,

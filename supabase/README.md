@@ -14,14 +14,21 @@ supabase/
 │   ├── .gitkeep
 │   ├── 20261219000000_restrict_signup_to_institutional_email.sql
 │   ├── 20261220020000_create_accounts.sql
-│   └── 20261220030000_allow_account_status_read.sql
+│   ├── 20261220030000_allow_account_status_read.sql
+│   ├── 20261220230000_registration.sql
+│   ├── 20261220235900_oauth_verification.sql
+│   └── 20261221000000_registration_email_forward.sql
 ├── templates/
 │   └── email-otp.html
 ├── tests/
 │   ├── accounts_rls_test.sql
 │   ├── accounts_test.sql
 │   ├── bootstrap_test.sql
-│   └── institutional_signup_hook_test.sql
+│   ├── institutional_signup_hook_test.sql
+│   ├── registration_test.sql
+│   ├── registration_invariants_test.sql
+│   ├── registration_email_case_test.sql
+│   └── oauth_verification_test.sql
 ├── .env.example
 ├── .gitignore
 ├── config.jsonc
@@ -29,7 +36,7 @@ supabase/
 └── README.md
 ```
 
-`migrations/` contiene el hook institucional y el modelo y permisos mínimos de cuentas descritos más adelante. `seed.sql` está codificado en UTF-8 y no incluye datos funcionales. En `config.jsonc`, tanto las migraciones como el seed están habilitados, y `db.seed.sql_paths` apunta a `./seed.sql`. Los demás módulos se incorporarán progresivamente.
+`migrations/` contiene el hook institucional, cuentas, registro y reverificación. `seed.sql` instala versiones legales provisionales para pruebas locales, no documentos de producción. En `config.jsonc`, las migraciones y el seed están habilitados, y `db.seed.sql_paths` apunta a `./seed.sql`.
 
 `tests/` reúne pruebas pgTAP de infraestructura, hook institucional, integridad de cuentas y RLS. `templates/email-otp.html` es la plantilla HTML de los códigos OTP.
 
@@ -91,6 +98,14 @@ El hook restringe la creación de usuarios, no la autorización ni el inicio de 
 
 La tabla tiene RLS habilitada. La política `accounts_select_own` permite a `authenticated` leer solo la fila cuyo `auth_user_id` coincide con `auth.uid()`. Los privilegios SQL limitan esa lectura a `onboarding_completed_at`, `participation_status` y `deactivated_at`; no conceden lectura de identificadores ni escrituras. `anon` y `service_role` no tienen acceso directo concedido a la tabla. Las operaciones futuras requerirán permisos y políticas propios.
 
+### Registro y vigencia institucional local
+
+G1-05 agrega fecha de nacimiento privada, perfil, facultades y aceptaciones legales versionadas; `complete_registration` finaliza el registro de forma transaccional e idempotente. `registration_access` consulta la sesión y la vigencia por cuenta de 90 días. El rol `mc_institutional_writer` solo recibe `USAGE` en `registration_private` y `EXECUTE` en `record_otp` y `record_oauth`, sin escritura directa de tablas. La migración conserva la contraseña y el atributo LOGIN de un rol existente con privilegios compatibles, y rechaza un rol privilegiado o con membresías.
+
+Para registrar la vigencia, el servidor web necesita `MC_INSTITUTIONAL_WRITER_URL` y una contraseña local propia para el rol; el procedimiento está en la [guía local](../docs/engineering/local-setup.md#configurar-el-canal-de-vigencia-institucional). La implementación actual solo acepta PostgreSQL en `127.0.0.1` con ese usuario. Si falta el canal, no se actualiza la vigencia. El avance `20261221000000` actualiza las funciones existentes sin alterar filas, permisos ni credenciales y normaliza la comparación de correos institucionales; requiere también la aplicación actualizada.
+
+**Bloqueo antes del despliegue remoto:** diseñar, aprobar y validar un canal seguro fuera de loopback con credenciales y conectividad apropiadas. El canal local actual no funciona en Vercel o Supabase remoto; este documento no define una arquitectura de producción.
+
 ### Correo local, OTP y Resend
 
 Mailpit es el transporte de correo predeterminado (`local_smtp.enabled: true`, interfaz en `http://127.0.0.1:54324`). La configuración versionada mantiene `auth.email.smtp.enabled` en `false`, con Resend declarado como SMTP externo en `smtp.resend.com:465`; solo se activa explícitamente mediante variables privadas. La configuración de credenciales y el procedimiento de prueba se describen en la [guía de configuración local](../docs/engineering/local-setup.md#enviar-otp-con-mailpit-o-resend).
@@ -136,9 +151,9 @@ La viabilidad técnica de E0-04 está validada localmente: Google OAuth con una 
 
 La reconstrucción local mediante `npx.cmd supabase db reset` se validó el 17/12/2026 con las cuatro pruebas iniciales de `tests/bootstrap_test.sql`. Supabase puede mostrar una advertencia esperada al ignorar `.gitkeep` porque no es una migración aplicable.
 
-Solo existe el modelo mínimo de cuentas y sus permisos de lectura propia; los demás módulos del marketplace siguen pendientes. `seed.sql` no contiene datos funcionales.
+G1-05 incorpora registro, perfiles y constancias legales locales; los demás módulos del marketplace siguen pendientes. Los documentos de `seed.sql` son provisionales y no habilitan participación real.
 
-Google OAuth se activa mediante `supabase/.env.local`; Mailpit es el transporte predeterminado y Resend solo se habilita explícitamente. Google OAuth está en modo Testing. G1-03 implementa la integración web local; los perfiles y la revocación quedan fuera de esta entrega.
+Google OAuth se activa mediante `supabase/.env.local`; Mailpit es el transporte predeterminado y Resend solo se habilita explícitamente. Google OAuth está en modo Testing. La revocación administrativa sigue pendiente en G1-07.
 
 ## Documentación relacionada
 
